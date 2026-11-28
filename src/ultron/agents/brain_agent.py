@@ -90,6 +90,7 @@ from ultron.control.intent_guard import (
 
 
 from ultron.control.signals import ModelActivity, SignalPublisher, step_signal, vitals_loop
+from ultron.control.request_tiers import TierRecord, format_line as format_tier_line
 from ultron.control.operations import (
     STATUS_SUBJECT, STOP_SUBJECT, HEARTBEAT_SUBJECT,
     OperationsState, recent_task_rows,
@@ -1172,6 +1173,22 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
             snapshot["task_lookup_error"] = type(exc).__name__
         return snapshot
 
+    # Request tiers (measurement only): which path answered a request and how
+    # much model time it used. Absent outside a live request, e.g. in tests.
+    def _mark_tier(self, tier: str, route: str) -> None:
+        record = getattr(self, "_tier_record", None)
+        if record is not None:
+            record.mark(tier, route)
+
+    async def _model_chat(self, **kwargs):
+        started = time.perf_counter()
+        try:
+            return await self.ollama.chat(**kwargs)
+        finally:
+            record = getattr(self, "_tier_record", None)
+            if record is not None:
+                record.add_model_call(kwargs.get("diagnostic_phase") or "chat", time.perf_counter() - started)
+
     def _compose_local_reply(self, prompt: str) -> str | None:
         reads = read_request_kinds(prompt)
         if reads and (len(reads) > 1 or reads[0] in {'greeting', 'capabilities'}):
@@ -1570,7 +1587,9 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
             if player:
                 player.clear_choice()
             if spotify_command['action'] == 'clarify':
+                self._mark_tier('clarify', 'spotify')
                 return 'Please give the song title and artist, or say "resume Spotify" to continue its current track.', []
+            self._mark_tier('rule_plan', 'spotify')
             open_first = spotify_command.pop('open_first', False)
             create_task(task_id, prompt, status='thinking')
             async def spotify_action():
@@ -1585,10 +1604,12 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         player = getattr(self, 'youtube_playback', None)
         if re.match(r"(?:please\s+)?play (?:the )?first result\b", prompt.strip(), re.I) and not first_result_request(prompt):
             self.last_plan_error = None
+            self._mark_tier('clarify', 'youtube_choice')
             return 'Please say "play the first result" to select the offered video, or give a new song and artist.', []
         if first_result_request(prompt):
             self._file_selection = None
             self.last_plan_error = None
+            self._mark_tier('rule_plan', 'youtube_choice')
             choice = player.take_first_choice() if player else None
             if not choice:
                 return 'There is no current YouTube result choice. Repeat the song and artist.', []
@@ -1605,6 +1626,7 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         number = selection_number(prompt)
         if number is not None:
             self.last_plan_error = None
+            self._mark_tier('rule_plan', 'file_choice')
             if not selection or time.monotonic() > selection['expires']:
                 return 'There is no current file choice. Repeat the file title and folder.', []
             if number > len(selection['files']):
@@ -1620,6 +1642,7 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
                 name=f'operate_resource:open:{prepared.path.name}', execute=execute_choice)]
         if selection and re.fullmatch(r"(?:cancel|never mind|nevermind|stop)[.!?]*", prompt.strip(), re.I):
             self.last_plan_error = None
+            self._mark_tier('clarify', 'file_choice')
             return 'File selection cancelled. Nothing was opened.', []
         try:
             reply, actions = await self._process_intent(prompt, task_id)
@@ -1646,6 +1669,7 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         self.last_plan_error = None
         local_reply = self._compose_local_reply(prompt)
         if local_reply is not None:
+            self._mark_tier('local_answer', 'local')
             return local_reply, []
         await self._publish_visual("thinking", task_id=task_id)
 
@@ -1657,16 +1681,26 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         )
 
         if looks_incomplete_request(prompt):
+            self._mark_tier('clarify', 'incomplete')
             return (
                 "I need one more detail before I execute that. "
                 "Which app, file, folder, or target did you mean?",
                 [],
             )
 
+        # Rule-based planners, tried in order; the first plan found is used.
+        explicit_calls, plan_route = None, None
         try:
-            explicit_calls = playback_plan(prompt) or explicit_sequence_plan(prompt) or explicit_file_plan(prompt) or explicit_resource_plan(prompt) or explicit_launch_plan(prompt)
+            for plan_route, planner in (
+                    ('youtube', playback_plan), ('sequence', explicit_sequence_plan),
+                    ('file', explicit_file_plan), ('resource', explicit_resource_plan),
+                    ('launch', explicit_launch_plan)):
+                explicit_calls = planner(prompt)
+                if explicit_calls:
+                    break
         except PlanClarification as exc:
             self.last_plan_error = str(exc)
+            self._mark_tier('clarify', plan_route or 'plan')
             return str(exc), []
 
         replay_request = is_replay_request(prompt)
@@ -1676,6 +1710,7 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         )
 
         if replay_request and not replay_calls:
+            self._mark_tier('clarify', 'replay')
             return (
                 "I do not have a safe previous task to repeat yet. "
                 "Please give me the task again once.",
@@ -1688,6 +1723,12 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         create_task(task_id, prompt, status="thinking")
 
         selected_calls = replay_calls or explicit_calls
+        if replay_calls:
+            self._mark_tier('replay', 'replay')
+        elif explicit_calls:
+            self._mark_tier('rule_plan', plan_route)
+        else:
+            self._mark_tier('model_plan', 'planner')
         if selected_calls:
             message = {
                 "role": "assistant",
@@ -1702,7 +1743,7 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
                 "temperature": 0.2,
             }
             try:
-                response = await self.ollama.chat(
+                response = await self._model_chat(
                     diagnostic_task_id=task_id, diagnostic_phase="plan",
                     model=MODEL_NAME,
                     messages=self.history,
@@ -1784,7 +1825,7 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
                 },
             ]
             try:
-                retry = await self.ollama.chat(
+                retry = await self._model_chat(
                     diagnostic_task_id=task_id, diagnostic_phase="plan_retry",
                     model=MODEL_NAME, messages=retry_messages, tools=TOOLS,
                     options={"num_predict": 256, "temperature": 0},
@@ -2654,7 +2695,7 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
             final_text = telemetry_reply
         elif not pending_actions:
             try:
-                final_response = await self.ollama.chat(
+                final_response = await self._model_chat(
                     diagnostic_task_id=task_id, diagnostic_phase="followup",
                     model=MODEL_NAME,
                     messages=self.history,
@@ -2790,6 +2831,8 @@ async def main():
         async with brain.task_lock:
             task_id = str(uuid.uuid4())
             print(f"[BRAIN TIMING] [task={task_id}] handler_lock_wait_seconds={time.perf_counter() - received_at:.3f}", flush=True)
+            brain._tier_record = TierRecord(task_id)
+            tier_outcome, replied_at, prompt = "error", None, ""
 
             try:
                 data = json.loads(msg.data.decode())
@@ -2814,6 +2857,7 @@ async def main():
                     if hasattr(brain, 'youtube_playback'):
                         brain.youtube_playback.clear_choice()
                     await brain._publish_visual("thinking", task_id=task_id)
+                    brain._mark_tier("local_answer", "local")
                     reply_text = local_reply
                     pending_actions = []
                     action_ok = True
@@ -2936,6 +2980,8 @@ async def main():
                 )
 
                 await nc.flush()
+                replied_at = time.perf_counter()
+                tier_outcome = "cancelled" if stopped else ("ok" if action_ok else "failed")
 
                 # -------------------------------------------------
                 # TASK COMPLETE / TERMINAL VISUAL STATE
@@ -3023,6 +3069,13 @@ async def main():
                 )
             finally:
                 brain.operations.finish(task_id)
+                record, brain._tier_record = brain._tier_record, None
+                if prompt:  # An empty message is not a request.
+                    try:
+                        row = record.as_row((replied_at or time.perf_counter()) - received_at, tier_outcome)
+                        print(format_tier_line(row), flush=True)
+                    except Exception as tier_error:  # Measurement must never break a task.
+                        print(f"[BRAIN TIER ERROR] [task={task_id}]: {tier_error}", flush=True)
 
     async def google_notify(text):
         await nc.publish("ultron.voice", json.dumps({"text": text, "speech": text, "statusKey": "google-background", "speechTtl": 20}).encode())
