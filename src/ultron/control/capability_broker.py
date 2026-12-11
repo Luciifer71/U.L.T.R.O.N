@@ -278,67 +278,6 @@ class CapabilityBroker:
                 error=str(exc),
             )
 
-            shell_result = open_result.data.get("result")
-
-            if shell_result is None:
-                raise RuntimeError(
-                    "Resource execution returned no launch result."
-                )
-
-            pid = getattr(shell_result, "pid", None)
-
-            metadata = {
-                "requested": resource.requested,
-                "kind": resource.kind,
-                "target": getattr(
-                    shell_result,
-                    "target",
-                    resource.target,
-                ),
-                "success": getattr(
-                    shell_result,
-                    "success",
-                    True,
-                ),
-                "pid": pid,
-                "source": resource.source,
-            }
-
-            self._audit(
-                task_id=task_id,
-                capability="resource.open",
-                operation="open_resource",
-                target=target,
-                success=True,
-                started_ms=started_ms,
-                metadata=metadata,
-            )
-
-            return CapabilityResult(
-                True,
-                "resource.open",
-                f"Opened {resource.kind}: {resource.target}",
-                data=metadata,
-            )
-
-        except Exception as exc:
-            self._audit(
-                task_id=task_id,
-                capability="resource.open",
-                operation="open_resource",
-                target=target,
-                success=False,
-                started_ms=started_ms,
-                error=str(exc),
-            )
-
-            return CapabilityResult(
-                False,
-                "resource.open",
-                f"Could not open '{target}'.",
-                error=str(exc),
-            )
-
     def _audit(
         self,
         *,

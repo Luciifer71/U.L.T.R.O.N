@@ -11,6 +11,10 @@ from typing import Any
 
 from .models import AuditRecord
 
+# Rotate like the session logs: at this size the file becomes "<name>.1"
+# (replacing an older one), so the audit log can never fill the disk.
+MAX_BYTES = 5 * 1024 * 1024
+
 
 class AuditLogger:
     """Append-only JSONL audit logger.
@@ -41,6 +45,11 @@ class AuditLogger:
         line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
         with self._lock:
+            try:
+                if self.path.stat().st_size + len(line) + 1 > MAX_BYTES:
+                    self.path.replace(self.path.with_name(self.path.name + ".1"))
+            except FileNotFoundError:
+                pass
             with self.path.open("a", encoding="utf-8", newline="\n") as handle:
                 handle.write(line + "\n")
 

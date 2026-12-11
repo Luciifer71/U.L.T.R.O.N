@@ -96,3 +96,9 @@ def test_nats_is_started_in_its_own_window_not_as_a_hidden_child(monkeypatch, tm
 def test_action_daemon_retries_the_bus_forever():
     source = (ROOT / 'src' / 'ultron' / 'agents' / 'action_daemon.py').read_text()
     assert 'max_reconnect_attempts=-1' in source
+
+
+def test_native_nats_log_cannot_fill_the_disk():
+    text = (ROOT / native_nats.CONFIG).read_text()
+    assert _setting(text, 'logfile_size_limit') == '10MB'
+    assert _setting(text, 'logfile_max_num') == '3'
