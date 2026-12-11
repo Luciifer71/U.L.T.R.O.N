@@ -16,6 +16,7 @@ from nats.aio.client import Client as NATS
 from ultron.control.reply_delivery import SpeechQueue
 from ultron.control.operations import OPS_PREFIX, heartbeat_loop
 from ultron.control.pointer_input import POINTER_SUBJECT, VISION_STATE_SUBJECT, PointerController
+from ultron.control.window_control import WINDOW_SUBJECT, WindowController
 
 NATS_URL = os.getenv("NATS_URL", "nats://127.0.0.1:4222")
 # The daemon speaks replies and handles the experimental gesture/clap events.
@@ -121,6 +122,8 @@ class ActionDaemon:
         self._shutdown_event = asyncio.Event()
         # Air mouse (gesture stage G2): acts only while gesture mode is on.
         self.pointer = PointerController.for_this_platform()
+        # Window gestures (G3): throw to another monitor, two-hand resize. Gesture mode only.
+        self.windows = WindowController.for_this_platform()
 
         # Each experimental event is accepted only on the subject its tool uses.
         self.event_handlers = {
@@ -211,7 +214,9 @@ class ActionDaemon:
 
         async def pointer_command(msg):
             try:
-                self.pointer.handle(json.loads(msg.data.decode()))
+                payload = json.loads(msg.data.decode())
+                if self.pointer.handle(payload) and isinstance(payload, dict) and payload.get("op") in ("down", "up"):
+                    self.windows.pointer(payload["op"])
             except (json.JSONDecodeError, UnicodeDecodeError):
                 pass
             except Exception as e:
@@ -220,15 +225,31 @@ class ActionDaemon:
 
         async def vision_state(msg):
             try:
-                self.pointer.vision_state(json.loads(msg.data.decode()))
+                state = json.loads(msg.data.decode())
+                self.pointer.vision_state(state)
+                self.windows.vision_state(state)
             except (json.JSONDecodeError, UnicodeDecodeError):
                 pass
 
+        async def window_command(msg):
+            try:
+                payload = json.loads(msg.data.decode())
+                if isinstance(payload, dict) and payload.get("op") == "throw":
+                    await asyncio.sleep(0.05)  # let Windows finish the title-bar drag first
+                self.windows.handle(payload)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                pass
+            except Exception as e:
+                logger.error(f"[WINDOW] {e}")
+
         await self.nc.subscribe(POINTER_SUBJECT, cb=pointer_command)
         await self.nc.subscribe(VISION_STATE_SUBJECT, cb=vision_state)
+        await self.nc.subscribe(WINDOW_SUBJECT, cb=window_command)
         try:  # learn the current gesture state; off until the vision service says otherwise
             reply = await self.nc.request("ultron.vision.control", b'{"command": "status", "source": "daemon"}', timeout=1.5)
-            self.pointer.vision_state(json.loads(reply.data.decode()))
+            state = json.loads(reply.data.decode())
+            self.pointer.vision_state(state)
+            self.windows.vision_state(state)
         except Exception:
             pass
         await self.nc.subscribe("ultron.voice.cancel", cb=cancel_speech)

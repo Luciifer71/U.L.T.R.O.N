@@ -46,6 +46,7 @@ RELEASE_HOLD_SEC = 0.12  # cursor stays put briefly after a release (opening a p
 DOUBLE_TAP_SEC = 0.5  # a second press this soon ...
 DOUBLE_TAP_RADIUS = 0.02  # ... and this close to the first lands on exactly the same spot
 CLICK_MAX_SEC = 0.6  # a press shorter than this without moving is reported as a click
+PRESS_DEFER_SEC = 0.15  # with the other hand in view, a press waits this long in case it is a two-hand pinch
 LOSS_GRACE_SEC = 0.25  # a hand lost this briefly (one bad camera frame) keeps the button down
 SCROLL_NOTCHES_PER_FRAME = 30.0  # wheel notches for a full picture-height move
 WHEEL_DELTA = 120  # Windows: one notch
@@ -152,9 +153,15 @@ class AirMouse:
     lost_since: float | None = None
     recent: deque = field(default_factory=lambda: deque(maxlen=3))  # unsmoothed hand positions
     beyond_slop: int = 0
+    pending: tuple | None = None  # (time, target, raw) of a press waiting to see if both hands pinch
+    blocked: bool = False  # a two-hand gesture owns this pinch: no button press until it opens
 
-    def update(self, hand, now):
-        """Feed the dominant hand (tracker state or None). Returns (commands, events)."""
+    def update(self, hand, now, defer=False):
+        """Feed the dominant hand (tracker state or None). Returns (commands, events).
+
+        ``defer``: the other hand is in view, so a new press waits briefly
+        (``PRESS_DEFER_SEC``) in case it turns out to be a two-hand pinch.
+        """
         commands, events = [], []
         landmarks = getattr(hand, 'landmarks', None) or []
         near = getattr(hand, 'near', getattr(hand, 'engaged', False))
@@ -198,11 +205,24 @@ class AirMouse:
         if pose == CLUTCH_POSE and self.pressed:
             change = 'release'  # closing to a fist mid-press lets go
             self.pinch.cancel()
-        if change == 'press':
-            commands += self._press(now, (x, y), raw)
-        elif change == 'release' and self.pressed:
-            commands += self._finish(now, events)
-            self.hold_until = now + RELEASE_HOLD_SEC
+        if change == 'press' and not self.blocked:
+            if defer:
+                self.pending = (now, self._aim(now, (x, y)), raw)
+            else:
+                commands += self._press(now, (x, y), raw)
+        elif change == 'release':
+            if self.blocked:
+                self.blocked = False  # the two-hand gesture is over; no click
+            elif self.pending is not None:
+                # A quick tap while the other hand was in view: still a click.
+                commands += self._press(*self._take_pending())
+                commands += self._finish(now, events)
+                self.hold_until = now + RELEASE_HOLD_SEC
+            elif self.pressed:
+                commands += self._finish(now, events)
+                self.hold_until = now + RELEASE_HOLD_SEC
+        if self.pending is not None and now - self.pending[0] >= PRESS_DEFER_SEC:
+            commands += self._press(*self._take_pending())
 
         if self.pressed and not self.dragging:
             # Judge movement on the unsmoothed hand: the smoothed cursor may still
@@ -212,7 +232,8 @@ class AirMouse:
                 self.dragging = True
                 events.append({'type': 'pointer', 'action': 'drag_start'})
 
-        locked = (self.pressed and not self.dragging) or now < self.hold_until
+        locked = ((self.pressed and not self.dragging) or now < self.hold_until
+                  or self.pending is not None or self.blocked)
         if 'pointer.move' in self.enabled and not locked:
             if self.position is None or max(abs(x - self.position[0]), abs(y - self.position[1])) >= DEAD_ZONE:
                 self.position = (x, y)
@@ -220,8 +241,19 @@ class AirMouse:
         return commands, events
 
     # ---- button --------------------------------------------------------
-    def _press(self, now, hand_position, raw):
-        target = self._aim(now, hand_position)
+    def _take_pending(self):
+        when, target, raw = self.pending
+        self.pending = None
+        return when, target, raw, target
+
+    def suppress(self):
+        """A two-hand gesture started: drop a waiting press and ignore this pinch."""
+        if self.pending is not None or not self.pressed:
+            self.pending = None
+            self.blocked = True
+
+    def _press(self, now, hand_position, raw, target=None):
+        target = target or self._aim(now, hand_position)
         last = self.last_click
         if last and now - last[0] <= DOUBLE_TAP_SEC and math.dist(target, last[1:]) <= DOUBLE_TAP_RADIUS:
             target = last[1:]  # exactly the same spot, so Windows sees a double-click
@@ -260,6 +292,7 @@ class AirMouse:
     def _release(self, now, events):
         """Hand gone or clutch: never leave the button down."""
         self.pinch.cancel()
+        self.pending, self.blocked = None, False
         if self.pressed:
             self.pressed = False
             if self.dragging:

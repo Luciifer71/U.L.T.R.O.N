@@ -253,3 +253,15 @@ describe('air mouse', () => {
     assert.equal(live.state.pointerAction?.action, 'click')
   })
 })
+
+describe('window gestures', () => {
+  test('throws and resizes show in the heading; unknown actions are ignored', () => {
+    const live = createLiveSignals(seeded())
+    live.handle('ultron.signal.gesture', { type: 'window', action: 'throw' }, 1)
+    assert.deepEqual(live.state.lastGesture, { hand: 'Window', pose: 'thrown', at: 1 })
+    live.handle('ultron.signal.gesture', { type: 'window', action: 'resize_start' }, 2)
+    assert.equal(live.state.lastGesture?.pose, 'resizing')
+    live.handle('ultron.signal.gesture', { type: 'window', action: 'close_everything' }, 3)
+    assert.equal(live.state.lastGesture?.pose, 'resizing')
+  })
+})
