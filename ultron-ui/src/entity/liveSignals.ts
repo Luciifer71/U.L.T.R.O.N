@@ -55,6 +55,8 @@ const NOTICE_AFTER_ABSENCE = 4 // seconds away before arriving counts as "notice
 export const STEP_RING_ORDER = [0, 2, 4, 6, 1, 3, 5, 7].filter((ring) => ring < RING_COUNT)
 
 const POINTER_ACTIONS = new Set(['click', 'double_click', 'drag_start', 'drag_end', 'scroll'])
+const WINDOW_LABELS: Record<string, string> = { throw: 'thrown', resize_start: 'resizing', resize_end: 'resized' }
+const WINDOW_ACTIONS = new Set(Object.keys(WINDOW_LABELS))
 const DONE_STATES = new Set(['verified', 'completed', 'dispatched'])
 const SKIPPED_STATES = new Set(['cancelled', 'not_started'])
 
@@ -234,6 +236,8 @@ export function createLiveSignals(random: () => number = Math.random) {
         } else if (data.type === 'pointer' && typeof data.action === 'string' && POINTER_ACTIONS.has(data.action)) {
           state.pointerAction = { action: data.action, at: now }
           state.lastGesture = { hand: 'Air mouse', pose: data.action, at: now }
+        } else if (data.type === 'window' && typeof data.action === 'string' && WINDOW_ACTIONS.has(data.action)) {
+          state.lastGesture = { hand: 'Window', pose: WINDOW_LABELS[data.action], at: now }
         }
         break
       case 'ultron.vision.state': {

@@ -32,6 +32,7 @@ from ultron.control.signals import SignalPublisher
 from ultron.gestures.activation import CONTROL_SUBJECT, STATE_SUBJECT
 from ultron.gestures import config as gesture_config
 from ultron.gestures.pointer import POINTER_SUBJECT, AirMouse, enabled_actions
+from ultron.gestures.windows import WINDOW_SUBJECT, StretchDetector, ThrowDetector
 from ultron.gestures.tracker import GestureTracker
 
 # Most laptop webcams have a 16:9 sensor. Asking for 4:3 (640x480) makes the
@@ -130,6 +131,12 @@ class VisionService:
         self.dominant = config.dominant_hand if config else 'Right'
         actions = enabled_actions(config, gesture_config.LIVE_STAGES) if config else frozenset()
         self.air_mouse = AirMouse(enabled=actions) if air_mouse and actions else None
+        # Window gestures (G3), on top of the air mouse.
+        window_actions = live_actions(config, gesture_config.LIVE_STAGES) if config else frozenset()
+        self.other = 'Left' if self.dominant == 'Right' else 'Right'
+        self.thrower = (ThrowDetector() if self.air_mouse is not None and 'window.throw' in window_actions
+                        and 'pointer.drag' in actions else None)
+        self.stretch = StretchDetector() if air_mouse and 'window.resize' in window_actions else None
         self.recorder = recorder  # opt-in landmark recording (ULTRON_GESTURE_RECORD=1)
         self.wake = asyncio.Event()
 
@@ -156,15 +163,45 @@ class VisionService:
             self.wake.set()
         return self.state()
 
+    def _hand_actions(self, now):
+        """Air mouse and window gestures for this frame. Returns UI events."""
+        dominant, other = self.tracker.hands.get(self.dominant), self.tracker.hands.get(self.other)
+        events = []
+        if self.stretch is not None:
+            commands, stretch_events = self.stretch.update(dominant, other, now)
+            if self.stretch.active and self.air_mouse is not None:
+                self.air_mouse.suppress()  # both hands pinch: a resize, never a click
+            self._send(WINDOW_SUBJECT, commands)
+            events += stretch_events
+        if self.air_mouse is not None:
+            other_in_view = self.stretch is not None and other is not None and getattr(other, 'near', False)
+            was_dragging = self.air_mouse.dragging
+            commands, pointer_events = self.air_mouse.update(dominant, now, defer=other_in_view)
+            self._send_pointer(commands)
+            events += pointer_events
+            if self.thrower is not None:
+                ended = any(e.get('action') == 'drag_end' for e in pointer_events)
+                throw = self.thrower.update(was_dragging or self.air_mouse.dragging, dominant, now, ended)
+                if throw is not None:
+                    self._send(WINDOW_SUBJECT, [throw])
+                    events.append({'type': 'window', 'action': 'throw'})
+        return events
+
+    def _send(self, subject, commands):
+        for command in commands:
+            self.publisher.emit_raw(subject, command)
+
     def _send_pointer(self, commands):
         for command in commands:
             self.publisher.emit_raw(POINTER_SUBJECT, command)
 
     def _pointer_reset(self):
-        """Gesture mode ended: release any held button."""
+        """Gesture mode ended: release any held button and end any resize."""
         if self.air_mouse is not None:
             commands, _ = self.air_mouse.reset(self.clock())
             self._send_pointer(commands)
+        if self.stretch is not None:
+            self._send(WINDOW_SUBJECT, self.stretch.reset())
 
     def _announce(self, source):
         self.publisher.emit_raw(STATE_SUBJECT, {**self.state(), 'source': source})
@@ -242,10 +279,8 @@ class VisionService:
         events = self.tracker.update(detections, now)
         # aspect (width / height) lets the UI keep hands in proportion.
         self.publisher.emit('hands', {'hands': self.tracker.snapshot(), 'aspect': self.aspect or 16 / 9})
-        if self.air_mouse is not None and self.gesture:
-            commands, pointer_events = self.air_mouse.update(self.tracker.hands.get(self.dominant), now)
-            self._send_pointer(commands)
-            events = events + pointer_events
+        if self.gesture:
+            events = events + self._hand_actions(now)
         if self.recorder is not None:
             self.recorder.write(now, list(self.tracker.hands.values()),
                                 [e for e in events if e.get('type') in ('pose', 'pointer')])
@@ -306,6 +341,11 @@ def gesture_recorder():
     recorder = GestureRecorder(project_root() / 'runtime' / 'gesture-recordings')
     logger.info('[VISION] Recording hand landmarks (no images) to %s', recorder.path)
     return recorder
+
+
+def live_actions(config, live_stages):
+    """Every action the gesture config maps in a live stage."""
+    return frozenset(m.action for m in config.mappings if m.stage in live_stages)
 
 
 def load_gesture_config():

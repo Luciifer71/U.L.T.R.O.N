@@ -24,9 +24,9 @@ index fingertip that tightens as you pinch.
 
 ## What works today
 
-Gesture mode, the hand display, pose recognition, **both palms to exit** and the
-**air mouse** (stage G2) work now. Rows of a later stage in the table below are
-recognised and shown but **do nothing yet** (windows in G3, the rest in G4).
+Gesture mode, the hand display, pose recognition, **both palms to exit**, the
+**air mouse** (G2) and **window gestures** (G3) work now. G4 rows in the table
+below are recognised and shown but **do nothing yet**.
 
 ## Air mouse (G2)
 
@@ -65,6 +65,27 @@ Safety:
   every command, and writes clicks, drags and scrolls to the audit log
   (`runtime/audit/control.jsonl`, source `air_mouse`).
 - Set `ULTRON_AIR_MOUSE=0` in `.env` to keep the hand display without the air mouse.
+
+## Window gestures (G3)
+
+| Do this | And |
+| --- | --- |
+| Pinch a window's **title bar**, move, open | Moves the window (this is the air mouse's drag) |
+| Same, but **flick** your hand as you let go | Throws the window to the monitor in that direction |
+| **Pinch with both hands**, pull apart / together | The window in front grows / shrinks around its centre |
+
+- **Any monitor layout:** the target is chosen from Windows' real monitor layout,
+  the screen most directly in the flick's direction, so side by side in either
+  order, stacked, offset or three screens all work. The window keeps its relative
+  place and size, and a maximised window arrives maximised. No monitor that way:
+  nothing moves.
+- **Only title bars are thrown:** flicking a file you are dragging never throws its
+  folder window. The desktop and taskbar are never moved or resized.
+- **A slow drop is just a drop:** a throw needs a quick, clearly directed flick.
+- **Two hands never click:** while your other hand is in view, a right-hand pinch
+  waits 0.15 s to see if both hands pinch; with one hand in view clicks are instant.
+- Throws and resizes are written to the audit log (`window.throw`, `window.resize`)
+  and only happen while gesture mode is on.
 
 ### Recording a problem
 
