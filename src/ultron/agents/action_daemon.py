@@ -1,13 +1,9 @@
 import asyncio
-import ctypes
 import io
 import json
 import logging
 import os
-import subprocess
-import sys
 import time
-import webbrowser
 from typing import Any, Dict
 
 import edge_tts
@@ -19,13 +15,12 @@ from ultron.control.pointer_input import POINTER_SUBJECT, VISION_STATE_SUBJECT, 
 from ultron.control.window_control import WINDOW_SUBJECT, WindowController
 
 NATS_URL = os.getenv("NATS_URL", "nats://127.0.0.1:4222")
-# The daemon speaks replies and handles the experimental gesture/clap events.
-# It deliberately does not subscribe to "ultron.>": a wildcard let any bus
-# message reach speech or desktop actions without the brain's checks.
+# The daemon speaks replies. It deliberately does not subscribe to "ultron.>":
+# a wildcard let any bus message reach speech or desktop actions without the
+# brain's checks. The old experiment's "ultron.gestures" (FIST DETECTED locked
+# the PC) and "ultron.audio" handlers were removed: gesture mode replaced them.
 VOICE_SUBJECT = "ultron.voice"
-GESTURE_SUBJECT = "ultron.gestures"  # tools/experimental/gesture.py
-AUDIO_EVENT_SUBJECT = "ultron.audio"  # tools/experimental/audio_listen.py
-SUBJECTS = (VOICE_SUBJECT, GESTURE_SUBJECT, AUDIO_EVENT_SUBJECT)
+SUBJECTS = (VOICE_SUBJECT,)
 
 # Voice configuration tuned for Ultron's dark, imposing tone
 ULTRON_VOICE = "en-US-ChristopherNeural"
@@ -118,19 +113,11 @@ class ActionDaemon:
         self.nats_url = nats_url
         self.nc = NATS()
         self.voice: UltronVoiceEngine = None
-        self.cooldowns: Dict[str, float] = {}
         self._shutdown_event = asyncio.Event()
         # Air mouse (gesture stage G2): acts only while gesture mode is on.
         self.pointer = PointerController.for_this_platform()
         # Window gestures (G3): throw to another monitor, two-hand resize. Gesture mode only.
         self.windows = WindowController.for_this_platform()
-
-        # Each experimental event is accepted only on the subject its tool uses.
-        self.event_handlers = {
-            (AUDIO_EVENT_SUBJECT, "clap_detected"): self._handle_clap,
-            (GESTURE_SUBJECT, "PALM OPEN"): self._handle_palm_open,
-            (GESTURE_SUBJECT, "FIST DETECTED"): self._handle_fist,
-        }
 
     async def speak_and_wait(self, text: str):
         """Delegates voice execution to UltronVoiceEngine."""
@@ -138,32 +125,8 @@ class ActionDaemon:
             return
         await self.voice.speak_and_wait(text)
 
-    def is_cooled_down(self, event_type: str, seconds: float = 3.0) -> bool:
-        now = time.monotonic()
-        last = self.cooldowns.get(event_type, 0.0)
-        if now - last > seconds:
-            self.cooldowns[event_type] = now
-            return True
-        return False
-
-    async def _handle_clap(self):
-        if self.is_cooled_down("clap"):
-            await self.speak_and_wait("Acoustic pulse confirmed. Launching network interface.")
-            webbrowser.open("https://www.google.com")
-
-    async def _handle_palm_open(self):
-        if self.is_cooled_down("palm"):
-            await self.speak_and_wait("Visual signature confirmed. Opening primary workspace.")
-            subprocess.Popen(["notepad.exe"])
-
-    async def _handle_fist(self):
-        if self.is_cooled_down("fist"):
-            await self.speak_and_wait("Isolation protocol active. Locking workstation.")
-            if sys.platform == "win32":
-                ctypes.windll.user32.LockWorkStation()
-
     async def message_handler(self, msg):
-        """Speak replies and run the fixed experimental event handlers. Nothing else."""
+        """Speak replies. Nothing else."""
         if msg.subject not in SUBJECTS or msg.subject.startswith(OPS_PREFIX):
             return
         try:
@@ -174,19 +137,11 @@ class ActionDaemon:
         if not isinstance(payload, dict):
             return
         try:
-            if msg.subject == VOICE_SUBJECT:
-                speech_text = payload.get("speech") if "speech" in payload else payload.get("text")
-                if speech_text and not payload.get("silent"):
-                    key = payload.get("statusKey")
-                    self.speech_queue.submit(speech_text, key=key if isinstance(key, str) else None,
-                                             ttl=20 if key else None)
-                return
-
-            event_type = payload.get("event") if msg.subject == AUDIO_EVENT_SUBJECT else payload.get("gesture")
-            handler = self.event_handlers.get((msg.subject, event_type))
-            if handler:
-                logger.info(f"[ACTION EVENT] Event='{event_type}'")
-                await handler()
+            speech_text = payload.get("speech") if "speech" in payload else payload.get("text")
+            if speech_text and not payload.get("silent"):
+                key = payload.get("statusKey")
+                self.speech_queue.submit(speech_text, key=key if isinstance(key, str) else None,
+                                         ttl=20 if key else None)
         except Exception as e:
             logger.error(f"[DAEMON ERROR] Failed to process message: {e}")
 

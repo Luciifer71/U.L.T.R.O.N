@@ -161,9 +161,9 @@ left and a 4K monitor on the right.
   capability broker, policy and audit as voice commands. There is no separate
   "anything goes" path. Risky actions ask to confirm.
 - **Separate from the old experiment:** gesture mode uses `ultron.signal.hands`,
-  `ultron.signal.gesture` and `ultron.vision.*`. It never publishes on
-  `ultron.gestures`, the channel where the experimental `tools/experimental/gesture.py`
-  can lock the PC.
+  `ultron.signal.gesture` and `ultron.vision.*`. The action daemon no longer acts on
+  the old experiment's `ultron.gestures` / `ultron.audio` messages (any local program
+  could use them to lock the PC).
 
 ## Privacy and cost
 

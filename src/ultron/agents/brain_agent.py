@@ -23,6 +23,7 @@ import json
 import os
 
 import shutil
+from pathlib import Path
 
 import subprocess
 
@@ -197,6 +198,37 @@ EXECUTION_ACTION_ACK_SEC = float(
 
 
 
+
+
+def organizable_folder_error(folder):
+    """Why a folder may not be organised, or None.
+
+    Only folders inside the user's own profile qualify (Downloads, Desktop,
+    Documents, OneDrive...), never AppData, hidden folders or anything outside
+    the profile such as C:\\Windows or Program Files.
+    """
+    home = Path.home().resolve()
+    try:
+        target = Path(folder).resolve()
+    except (OSError, ValueError):
+        return f"I could not read the folder '{folder}'."
+    if target == home or not target.is_relative_to(home):
+        return f"I only organise folders inside your user profile, not '{folder}'."
+    inside = target.relative_to(home).parts
+    if inside[0].casefold() == "appdata" or any(part.startswith(".") for part in inside):
+        return f"'{folder}' holds program or hidden files. I will not reorganise it."
+    if not target.is_dir():
+        return f"The folder '{folder}' does not exist."
+    return None
+
+
+# terminate_process: a plain executable name only (letters, digits, . _ -), and
+# never a process Windows itself depends on.
+SAFE_PROCESS_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+PROTECTED_PROCESSES = frozenset({
+    "system", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso",
+    "svchost", "dwm", "fontdrvhost", "registry", "memory compression", "sihost",
+})
 
 @dataclass(slots=True)
 
@@ -2395,27 +2427,31 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
                         .strip()
                     )
 
-                    cmd = (
-                        f"taskkill /F /IM {proc}.exe"
-                    )
-
-                    pending_actions.append(
-                        PendingAction(
-                            name=(
-                                "terminate_process:"
-                                f"{proc}"
-                            ),
-                            execute=lambda c=cmd: subprocess.Popen(
-                                c,
-                                shell=True,
-                            ),
+                    if not SAFE_PROCESS_NAME.fullmatch(proc):
+                        res = (
+                            f"I can only close a program by its plain process name; "
+                            f"'{proc}' is not one. Nothing was closed."
                         )
-                    )
+                    elif proc in PROTECTED_PROCESSES:
+                        res = f"'{proc}' is part of Windows. I will not close it."
+                    else:
+                        pending_actions.append(
+                            PendingAction(
+                                name=(
+                                    "terminate_process:"
+                                    f"{proc}"
+                                ),
+                                # An argument list, never a shell: the name cannot run anything else.
+                                execute=lambda p=proc: subprocess.Popen(
+                                    ["taskkill", "/F", "/IM", f"{p}.exe"],
+                                ),
+                            )
+                        )
 
-                    res = (
-                        f"Termination signal dispatched for "
-                        f"process '{proc}'."
-                    )
+                        res = (
+                            f"Termination signal dispatched for "
+                            f"process '{proc}'."
+                        )
 
                 elif func_name == "manage_clipboard":
                     if pyperclip is None:
@@ -2427,10 +2463,20 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
                         action = args.get("action")
 
                         if action == "read":
-                            clip_text = pyperclip.paste()
+                            # The clipboard may hold a password: show it only in the
+                            # Ops panel (silent, never spoken) and tell the model its size.
+                            clip_text = pyperclip.paste() or ""
+                            nc = getattr(self, "nc", None)
+                            if clip_text and nc is not None:
+                                await nc.publish("ultron.voice", json.dumps({
+                                    "text": "Clipboard: " + clip_text[:500],
+                                    "silent": True,
+                                    "requestId": task_id,
+                                }).encode())
                             res = (
-                                "Clipboard contents captured: "
-                                f"'{clip_text[:120]}...'"
+                                f"The clipboard holds {len(clip_text)} characters of text. "
+                                "They are shown in the Ops panel and must not be read aloud."
+                                if clip_text else "The clipboard is empty."
                             )
 
                         elif action == "write":
@@ -2498,74 +2544,85 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
                             "~/Downloads"
                         )
 
-                    def sanitize(
-                        folder: str = resolved_dir,
-                    ) -> Any:
-                        categories = {
-                            "Images": [
-                                ".png",
-                                ".jpg",
-                                ".jpeg",
-                                ".svg",
-                            ],
-                            "Documents": [
-                                ".pdf",
-                                ".docx",
-                                ".txt",
-                                ".csv",
-                            ],
-                            "Software": [
-                                ".exe",
-                                ".msi",
-                            ],
-                        }
+                    refusal = organizable_folder_error(resolved_dir)
+                    if refusal:
+                        res = refusal
+                    else:
+                        def sanitize(
+                            folder: str = resolved_dir,
+                        ) -> Any:
+                            categories = {
+                                "Images": [
+                                    ".png",
+                                    ".jpg",
+                                    ".jpeg",
+                                    ".svg",
+                                ],
+                                "Documents": [
+                                    ".pdf",
+                                    ".docx",
+                                    ".txt",
+                                    ".csv",
+                                ],
+                                "Software": [
+                                    ".exe",
+                                    ".msi",
+                                ],
+                            }
 
-                        for file in os.listdir(folder):
-                            ext = os.path.splitext(
-                                file
-                            )[1].lower()
+                            failed = []
+                            for file in os.listdir(folder):
+                                ext = os.path.splitext(
+                                    file
+                                )[1].lower()
 
-                            for cat, exts in categories.items():
-                                if ext in exts:
-                                    cat_folder = os.path.join(
-                                        folder,
-                                        cat,
-                                    )
-
-                                    os.makedirs(
-                                        cat_folder,
-                                        exist_ok=True,
-                                    )
-
-                                    try:
-                                        shutil.move(
-                                            os.path.join(
-                                                folder,
-                                                file,
-                                            ),
-                                            os.path.join(
-                                                cat_folder,
-                                                file,
-                                            ),
+                                for cat, exts in categories.items():
+                                    if ext in exts:
+                                        cat_folder = os.path.join(
+                                            folder,
+                                            cat,
                                         )
-                                    except Exception:
-                                        pass
 
-                    pending_actions.append(
-                        PendingAction(
-                            name=(
-                                "organize_folder:"
-                                f"{resolved_dir}"
-                            ),
-                            execute=sanitize,
-                            completion="wait",
+                                        os.makedirs(
+                                            cat_folder,
+                                            exist_ok=True,
+                                        )
+
+                                        try:
+                                            shutil.move(
+                                                os.path.join(
+                                                    folder,
+                                                    file,
+                                                ),
+                                                os.path.join(
+                                                    cat_folder,
+                                                    file,
+                                                ),
+                                            )
+                                        except Exception as exc:
+                                            failed.append(f"'{file}' ({exc})")
+                            if failed:
+                                # Report what did not move instead of claiming success.
+                                raise RuntimeError(
+                                    f"{len(failed)} file(s) could not be moved: "
+                                    + "; ".join(failed[:3])
+                                )
+
+                        pending_actions.append(
+                            PendingAction(
+                                name=(
+                                    "organize_folder:"
+                                    f"{resolved_dir}"
+                                ),
+                                execute=sanitize,
+                                completion="wait",
+                            )
                         )
-                    )
 
-                    res = (
-                        f"Folder organization for "
-                        f"'{resolved_dir}' staged."
-                    )
+                        res = (
+                            f"Folder organization for "
+                            f"'{resolved_dir}' staged."
+                        )
 
                 elif func_name == "live_web_search":
                     if DDGS is None:

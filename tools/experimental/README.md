@@ -15,10 +15,10 @@ from the repository root only when needed, with their optional dependencies inst
 .\.venv\Scripts\python.exe .\tools\experimental\ingest.py
 ```
 
-The action daemon reacts to a fixed set of events, each only on its own subject:
-`clap_detected` on `ultron.audio` opens google.com; `PALM OPEN` and `FIST DETECTED`
-on `ultron.gestures` open Notepad and lock the workstation. It does not run app
-names or commands taken from bus messages.
+The action daemon no longer reacts to these experiments' events (`clap_detected` on
+`ultron.audio`, `PALM OPEN` / `FIST DETECTED` on `ultron.gestures`): any local
+program could publish them, and `FIST DETECTED` locked the PC. Gesture mode (see
+`docs/gestures.md`) replaced them. The scripts still run, but their events do nothing.
 
 Start only the utility you intend to use. Camera/clap experiments require NATS;
 ingestion requires Ollama and the configured embedding model. The gesture model

@@ -179,9 +179,11 @@ def _bare_daemon(module):
 
 
 def test_bus_messages_cannot_launch_processes_or_urls(daemon_module, monkeypatch):
+    import subprocess
+    import webbrowser
     launched = []
-    monkeypatch.setattr(daemon_module.subprocess, 'Popen', lambda *a, **k: launched.append(('popen', a, k)))
-    monkeypatch.setattr(daemon_module.webbrowser, 'open', lambda *a, **k: launched.append(('url', a)))
+    monkeypatch.setattr(subprocess, 'Popen', lambda *a, **k: launched.append(('popen', a, k)))
+    monkeypatch.setattr(webbrowser, 'open', lambda *a, **k: launched.append(('url', a)))
     daemon = _bare_daemon(daemon_module)
     hostile = [
         {'action': 'open_app', 'app': 'calc & whoami'},
@@ -198,21 +200,29 @@ def test_bus_messages_cannot_launch_processes_or_urls(daemon_module, monkeypatch
     assert 'ultron.>' not in daemon_module.SUBJECTS
 
 
-def test_experimental_events_only_run_on_their_own_subject(daemon_module):
-    daemon = _bare_daemon(daemon_module)
-    ran = []
-    async def handler():
-        ran.append('ran')
-    daemon.event_handlers = {key: handler for key in daemon.event_handlers}
-    cases = [
-        ('ultron.voice', {'gesture': 'FIST DETECTED'}),     # wrong subject
-        ('ultron.audio', {'gesture': 'FIST DETECTED'}),     # gesture on the clap subject
-        ('ultron.gestures', {'event': 'clap_detected'}),    # clap on the gesture subject
-        ('ultron.visual', {'event': 'clap_detected'}),      # not subscribed
-    ]
-    for subject, payload in cases:
-        asyncio.run(daemon.message_handler(SimpleNamespace(subject=subject, data=json.dumps(payload).encode())))
-    assert ran == []
-    asyncio.run(daemon.message_handler(SimpleNamespace(subject='ultron.gestures', data=b'{"gesture": "FIST DETECTED"}')))
-    asyncio.run(daemon.message_handler(SimpleNamespace(subject='ultron.audio', data=b'{"event": "clap_detected"}')))
-    assert ran == ['ran', 'ran']
+@pytest.mark.parametrize('subject,payload', [
+    ('ultron.gestures', {'gesture': 'FIST DETECTED'}),
+    ('ultron.gestures', {'gesture': 'PALM OPEN'}),
+    ('ultron.audio', {'event': 'clap_detected'}),
+])
+def test_old_experiment_messages_never_lock_or_open_anything(daemon_module, monkeypatch, subject, payload):
+    """Regression: any local program could lock the PC by publishing 'FIST DETECTED'."""
+    import ctypes
+    import subprocess
+    import webbrowser
+    module = daemon_module
+    acted = []
+    monkeypatch.setattr(subprocess, 'Popen', lambda *a, **kw: acted.append(('popen', a)))
+    monkeypatch.setattr(webbrowser, 'open', lambda *a, **kw: acted.append(('browser', a)))
+    lock = SimpleNamespace(LockWorkStation=lambda: acted.append(('lock',)))
+    monkeypatch.setattr(ctypes, 'windll', SimpleNamespace(user32=lock), raising=False)
+    monkeypatch.setattr(sys, 'platform', 'win32')  # the Windows path, where the lock used to run
+    # The air mouse and window control would open real Windows backends; this
+    # test is only about the removed experiment handlers.
+    monkeypatch.setattr(module.PointerController, 'for_this_platform', classmethod(lambda cls: cls(None)))
+    monkeypatch.setattr(module.WindowController, 'for_this_platform', classmethod(lambda cls: cls(None)))
+    daemon = module.ActionDaemon()
+    daemon.speech_queue = SimpleNamespace(submit=lambda *a, **kw: None)
+    asyncio.run(daemon.message_handler(SimpleNamespace(subject=subject, data=json.dumps(payload).encode())))
+    assert acted == []
+    assert subject not in module.SUBJECTS, 'the daemon no longer listens there'
