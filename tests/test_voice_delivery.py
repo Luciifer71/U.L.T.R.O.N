@@ -216,6 +216,11 @@ def test_old_experiment_messages_never_lock_or_open_anything(daemon_module, monk
     monkeypatch.setattr(webbrowser, 'open', lambda *a, **kw: acted.append(('browser', a)))
     lock = SimpleNamespace(LockWorkStation=lambda: acted.append(('lock',)))
     monkeypatch.setattr(ctypes, 'windll', SimpleNamespace(user32=lock), raising=False)
+    monkeypatch.setattr(sys, 'platform', 'win32')  # the Windows path, where the lock used to run
+    # The air mouse and window control would open real Windows backends; this
+    # test is only about the removed experiment handlers.
+    monkeypatch.setattr(module.PointerController, 'for_this_platform', classmethod(lambda cls: cls(None)))
+    monkeypatch.setattr(module.WindowController, 'for_this_platform', classmethod(lambda cls: cls(None)))
     daemon = module.ActionDaemon()
     daemon.speech_queue = SimpleNamespace(submit=lambda *a, **kw: None)
     asyncio.run(daemon.message_handler(SimpleNamespace(subject=subject, data=json.dumps(payload).encode())))
