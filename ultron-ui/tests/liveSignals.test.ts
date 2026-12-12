@@ -265,3 +265,16 @@ describe('window gestures', () => {
     assert.equal(live.state.lastGesture?.pose, 'resizing')
   })
 })
+
+describe('shortcut gestures', () => {
+  test('G4 shortcuts show in the heading; unknown actions are ignored', () => {
+    const live = createLiveSignals(seeded())
+    live.handle('ultron.signal.gesture', { type: 'shortcut', action: 'swipe_right' }, 1)
+    assert.deepEqual(live.state.lastGesture, { hand: 'Shortcut', pose: 'next track', at: 1 })
+    live.handle('ultron.signal.gesture', { type: 'shortcut', action: 'lock_prompt' }, 2)
+    assert.equal(live.state.lastGesture?.pose, 'lock? thumbs up')
+    live.handle('ultron.signal.gesture', { type: 'shortcut', action: 'toString' }, 3)
+    live.handle('ultron.signal.gesture', { type: 'shortcut', action: 'format_disk' }, 4)
+    assert.equal(live.state.lastGesture?.pose, 'lock? thumbs up')
+  })
+})

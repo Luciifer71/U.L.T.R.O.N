@@ -57,6 +57,11 @@ export const STEP_RING_ORDER = [0, 2, 4, 6, 1, 3, 5, 7].filter((ring) => ring < 
 const POINTER_ACTIONS = new Set(['click', 'double_click', 'drag_start', 'drag_end', 'scroll'])
 const WINDOW_LABELS: Record<string, string> = { throw: 'thrown', resize_start: 'resizing', resize_end: 'resized' }
 const WINDOW_ACTIONS = new Set(Object.keys(WINDOW_LABELS))
+const SHORTCUT_LABELS: Record<string, string> = {
+  swipe_left: 'previous track', swipe_right: 'next track', palm_hold: 'play / pause', twist: 'volume',
+  copy: 'copied', paste: 'pasted', frame: 'screenshot', push: 'STOP', lock_prompt: 'lock? thumbs up',
+  lock: 'locking', lock_cancelled: 'lock cancelled',
+}
 const DONE_STATES = new Set(['verified', 'completed', 'dispatched'])
 const SKIPPED_STATES = new Set(['cancelled', 'not_started'])
 
@@ -238,6 +243,8 @@ export function createLiveSignals(random: () => number = Math.random) {
           state.lastGesture = { hand: 'Air mouse', pose: data.action, at: now }
         } else if (data.type === 'window' && typeof data.action === 'string' && WINDOW_ACTIONS.has(data.action)) {
           state.lastGesture = { hand: 'Window', pose: WINDOW_LABELS[data.action], at: now }
+        } else if (data.type === 'shortcut' && typeof data.action === 'string' && Object.hasOwn(SHORTCUT_LABELS, data.action)) {
+          state.lastGesture = { hand: 'Shortcut', pose: SHORTCUT_LABELS[data.action], at: now }
         }
         break
       case 'ultron.vision.state': {

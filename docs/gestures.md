@@ -25,8 +25,8 @@ index fingertip that tightens as you pinch.
 ## What works today
 
 Gesture mode, the hand display, pose recognition, **both palms to exit**, the
-**air mouse** (G2) and **window gestures** (G3) work now. G4 rows in the table
-below are recognised and shown but **do nothing yet**.
+**air mouse** (G2), **window gestures** (G3) and **shortcut gestures** (G4) all
+work now.
 
 ## Air mouse (G2)
 
@@ -87,6 +87,37 @@ Safety:
 - Throws and resizes are written to the audit log (`window.throw`, `window.resize`)
   and only happen while gesture mode is on.
 
+## Shortcut gestures (G4)
+
+Your right hand stays the mouse, so these are made with your **left** hand (the
+`other` hand), or with both.
+
+| Do this | And |
+| --- | --- |
+| Left open palm, **swipe** quickly left / right | Previous / next track (media keys: Spotify, YouTube, any player) |
+| Left hand **pinch and turn** like a knob | Volume up (clockwise) / down, 2% per 12° |
+| Left open palm **held still** for 1 s | Pause / play |
+| Left hand **closes** into a fist over a selection | Copy (Ctrl+C) |
+| ...then click the target with the right hand, and **open** the left | Paste (Ctrl+V) |
+| Left **fist held** for 2 s | "Lock the PC? Thumbs up to confirm." A **thumbs up** within 5 s locks |
+| **Both hands in an L** (index up, thumb out), half a second | Screenshot (Windows saves it to Pictures\\Screenshots) |
+| **Both palms pushed** quickly toward the camera | STOP everything (the Ops Stop button) |
+
+- **Paste only after a click:** opening the hand pastes only if your right hand
+  clicked somewhere since the grab, so an open hand never pastes by accident.
+  Closing your hand always copies the current selection (also when you make a fist
+  to lock).
+- **Lock always asks:** only a thumbs up (either hand) within 5 s locks. Any other
+  left-hand pose, or the time running out, cancels and ULTRON says so. A fist held
+  while you click a paste target never asks.
+- **No double meanings:** a swipe never also pauses; with both palms open it is
+  "leave gesture mode" or the push, never a pause; a two-hand pinch is a resize,
+  never a twist. The push stops the current task; keeping both palms up for a
+  second then also leaves gesture mode.
+- Every shortcut is written to the audit log (`media.*`, `volume.adjust`,
+  `clipboard.copy_paste`, `screen.screenshot`, `system.lock`) and only happens
+  while gesture mode is on.
+
 ### Recording a problem
 
 If a gesture is missed, set `ULTRON_GESTURE_RECORD=1` in `.env`, restart, repeat
@@ -98,8 +129,8 @@ through the same air-mouse logic and prints every click and the pinch readings.
 ## Mapping table
 
 Your main hand is the **right** hand (`dominant_hand` in the config). "both" means
-a two-handed gesture. **Stage** is the build step in which the action goes live; until
-then the gesture is recognised and shown but does nothing.
+a two-handed gesture and "other" the left hand. **Stage** is the build step in which the
+action went live.
 
 | Gesture | Hands | Action | Stage | What it does |
 | --- | --- | --- | --- | --- |
@@ -111,13 +142,13 @@ then the gesture is recognised and shown but does nothing.
 | `grab_move` | dominant | `window.move` | G3 | Pinch a window's title bar and move it |
 | `grab_throw` | dominant | `window.throw` | G3 | Throw the grabbed window to the monitor in that direction |
 | `two_hand_stretch` | both | `window.resize` | G3 | Pinch with both hands and pull apart / together to enlarge / shrink |
-| `grab_release` | dominant | `clipboard.copy_paste` | G4 | Grab over a selection to copy, release where you want to paste |
-| `swipe_left` | dominant | `media.previous` | G4 | Previous (track, tab or page) |
-| `swipe_right` | dominant | `media.next` | G4 | Next (track, tab or page) |
-| `twist` | dominant | `volume.adjust` | G4 | Turn like a knob: volume up / down |
-| `palm_hold` | dominant | `media.play_pause` | G4 | Hold an open palm: pause / play |
-| `frame` | both | `screen.screenshot` | G4 | Make a frame with both hands: screenshot |
-| `fist_hold` | dominant | `system.lock` | G4 | Hold a fist for 2 s: lock the PC (asks to confirm) |
+| `grab_release` | other | `clipboard.copy_paste` | G4 | Close the left hand over a selection to copy; click the target with the right, open the left to paste |
+| `swipe_left` | other | `media.previous` | G4 | Previous track |
+| `swipe_right` | other | `media.next` | G4 | Next track |
+| `twist` | other | `volume.adjust` | G4 | Pinch and turn like a knob: volume up / down |
+| `palm_hold` | other | `media.play_pause` | G4 | Hold an open palm still for 1 s: pause / play |
+| `frame` | both | `screen.screenshot` | G4 | Both hands in an L (index up, thumb out): screenshot |
+| `fist_hold` | other | `system.lock` | G4 | Hold a fist for 2 s: lock the PC (thumbs up within 5 s to confirm) |
 | `both_palms` | both | `gesture.exit` | G1 | Both palms to the camera for 1 s: leave gesture mode |
 | `both_palms_push` | both | `system.stop` | G4 | Both palms pushed toward the camera: STOP everything (Ops Stop) |
 
@@ -129,8 +160,8 @@ vision service. Unknown gestures or actions are refused at startup, and
 
 `open_palm`, `fist`, `point` (index only), `pinch` (thumb on index), `victory`
 (index + middle), `three`, `thumbs_up`, `thumbs_down`, `ok`, `rock` (index + pinky).
-Movement gestures (taps, holds, swipes, twist, stretch, throw) are built from these
-over time in the later stages.
+Movement gestures (taps, holds, swipes, twist, stretch, throw, push) are built from
+these over time (stages G2-G4).
 
 ## Multiple monitors
 
