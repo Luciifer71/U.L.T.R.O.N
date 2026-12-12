@@ -13,6 +13,7 @@ from ultron.control.reply_delivery import SpeechQueue
 from ultron.control.operations import OPS_PREFIX, heartbeat_loop
 from ultron.control.pointer_input import POINTER_SUBJECT, VISION_STATE_SUBJECT, PointerController
 from ultron.control.window_control import WINDOW_SUBJECT, WindowController
+from ultron.control.keyboard_input import SHORTCUT_SUBJECT, ShortcutController
 
 NATS_URL = os.getenv("NATS_URL", "nats://127.0.0.1:4222")
 # The daemon speaks replies. It deliberately does not subscribe to "ultron.>":
@@ -118,6 +119,8 @@ class ActionDaemon:
         self.pointer = PointerController.for_this_platform()
         # Window gestures (G3): throw to another monitor, two-hand resize. Gesture mode only.
         self.windows = WindowController.for_this_platform()
+        # Shortcut gestures (G4): media, volume, copy/paste, screenshot, lock. Gesture mode only.
+        self.shortcuts = ShortcutController.for_this_platform()
 
     async def speak_and_wait(self, text: str):
         """Delegates voice execution to UltronVoiceEngine."""
@@ -183,6 +186,7 @@ class ActionDaemon:
                 state = json.loads(msg.data.decode())
                 self.pointer.vision_state(state)
                 self.windows.vision_state(state)
+                self.shortcuts.vision_state(state)
             except (json.JSONDecodeError, UnicodeDecodeError):
                 pass
 
@@ -199,12 +203,22 @@ class ActionDaemon:
 
         await self.nc.subscribe(POINTER_SUBJECT, cb=pointer_command)
         await self.nc.subscribe(VISION_STATE_SUBJECT, cb=vision_state)
+        async def shortcut_command(msg):
+            try:
+                self.shortcuts.handle(json.loads(msg.data.decode()))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                pass
+            except Exception as e:
+                logger.error(f"[SHORTCUT] {e}")
+
         await self.nc.subscribe(WINDOW_SUBJECT, cb=window_command)
+        await self.nc.subscribe(SHORTCUT_SUBJECT, cb=shortcut_command)
         try:  # learn the current gesture state; off until the vision service says otherwise
             reply = await self.nc.request("ultron.vision.control", b'{"command": "status", "source": "daemon"}', timeout=1.5)
             state = json.loads(reply.data.decode())
             self.pointer.vision_state(state)
             self.windows.vision_state(state)
+            self.shortcuts.vision_state(state)
         except Exception:
             pass
         await self.nc.subscribe("ultron.voice.cancel", cb=cancel_speech)

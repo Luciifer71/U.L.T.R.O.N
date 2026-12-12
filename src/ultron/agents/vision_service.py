@@ -27,12 +27,13 @@ import os
 import time
 
 from ultron.agents.presence_watcher import FRAME_HEIGHT, FRAME_WIDTH, PresenceTracker, face_detector, largest_face
-from ultron.control.operations import heartbeat_loop
+from ultron.control.operations import STOP_SUBJECT, heartbeat_loop
 from ultron.control.signals import SignalPublisher
 from ultron.gestures.activation import CONTROL_SUBJECT, STATE_SUBJECT
 from ultron.gestures import config as gesture_config
 from ultron.gestures.pointer import POINTER_SUBJECT, AirMouse, enabled_actions
 from ultron.gestures.windows import WINDOW_SUBJECT, StretchDetector, ThrowDetector
+from ultron.gestures.motions import SHORTCUT_SUBJECT, ShortcutGestures
 from ultron.gestures.tracker import GestureTracker
 
 # Most laptop webcams have a 16:9 sensor. Asking for 4:3 (640x480) makes the
@@ -45,6 +46,8 @@ GESTURE_RATE_HZ = 30.0
 PRESENCE_RATE_HZ = 10.0
 HAND_MODEL = 'hand_landmarker.task'
 COMMANDS = frozenset({'gesture_on', 'gesture_off', 'gesture_toggle', 'status'})
+SHORTCUT_ACTIONS = frozenset({'clipboard.copy_paste', 'media.previous', 'media.next', 'media.play_pause',
+                              'volume.adjust', 'screen.screenshot', 'system.lock', 'system.stop'})
 SPOKEN_SOURCES = frozenset({'clap', 'gesture', 'idle'})  # voice and panel requests answer for themselves
 
 logger = logging.getLogger('ultron.vision')
@@ -137,6 +140,9 @@ class VisionService:
         self.thrower = (ThrowDetector() if self.air_mouse is not None and 'window.throw' in window_actions
                         and 'pointer.drag' in actions else None)
         self.stretch = StretchDetector() if air_mouse and 'window.resize' in window_actions else None
+        # Shortcut gestures (G4), made with the other hand (and both for frame / push).
+        shortcut_actions = window_actions & SHORTCUT_ACTIONS
+        self.shortcuts = ShortcutGestures(enabled=shortcut_actions) if air_mouse and shortcut_actions else None
         self.recorder = recorder  # opt-in landmark recording (ULTRON_GESTURE_RECORD=1)
         self.wake = asyncio.Event()
 
@@ -185,6 +191,20 @@ class VisionService:
                 if throw is not None:
                     self._send(WINDOW_SUBJECT, [throw])
                     events.append({'type': 'window', 'action': 'throw'})
+        if self.shortcuts is not None:
+            clicked = any(e.get('action') in ('click', 'double_click') for e in events if e.get('type') == 'pointer')
+            stretching = self.stretch is not None and self.stretch.active
+            commands, shortcut_events, speech = self.shortcuts.update(
+                other, dominant, now, clicked=clicked, stretching=stretching, aspect=self.aspect or 16 / 9)
+            for command in commands:
+                if command['op'] == 'stop':
+                    self.publisher.emit_raw(STOP_SUBJECT, {'source': 'gesture'})
+                else:
+                    self.publisher.emit_raw(SHORTCUT_SUBJECT, command)
+            for text in speech:
+                if self.speak:
+                    self.speak(text)
+            events += shortcut_events
         return events
 
     def _send(self, subject, commands):
@@ -202,6 +222,8 @@ class VisionService:
             self._send_pointer(commands)
         if self.stretch is not None:
             self._send(WINDOW_SUBJECT, self.stretch.reset())
+        if self.shortcuts is not None:
+            self.shortcuts.reset()
 
     def _announce(self, source):
         self.publisher.emit_raw(STATE_SUBJECT, {**self.state(), 'source': source})
