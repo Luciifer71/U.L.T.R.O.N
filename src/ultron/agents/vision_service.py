@@ -34,6 +34,7 @@ from ultron.gestures import config as gesture_config
 from ultron.gestures.pointer import POINTER_SUBJECT, AirMouse, enabled_actions
 from ultron.gestures.windows import WINDOW_SUBJECT, StretchDetector, ThrowDetector
 from ultron.gestures.motions import SHORTCUT_SUBJECT, ShortcutGestures
+from ultron.gestures.workspace import WorkspaceFocus
 from ultron.gestures.tracker import GestureTracker
 
 # Most laptop webcams have a 16:9 sensor. Asking for 4:3 (640x480) makes the
@@ -143,13 +144,16 @@ class VisionService:
         # Shortcut gestures (G4), made with the other hand (and both for frame / push).
         shortcut_actions = window_actions & SHORTCUT_ACTIONS
         self.shortcuts = ShortcutGestures(enabled=shortcut_actions) if air_mouse and shortcut_actions else None
+        # Workspace focus (G5): the hands grab the UI's panels; desktop gestures pause.
+        self.workspace = WorkspaceFocus() if air_mouse and 'workspace.focus' in window_actions else None
         self.recorder = recorder  # opt-in landmark recording (ULTRON_GESTURE_RECORD=1)
         self.wake = asyncio.Event()
 
     # ---- control --------------------------------------------------------
     def state(self):
         return {'gesture': self.gesture, 'presence': self.presence_enabled,
-                'camera': self.camera is not None, 'error': self.error}
+                'camera': self.camera is not None, 'error': self.error,
+                'workspace': self.workspace is not None and self.workspace.active}
 
     def control(self, command, source='unknown'):
         """Apply a control command; returns the new state. Unknown commands change nothing."""
@@ -173,6 +177,14 @@ class VisionService:
         """Air mouse and window gestures for this frame. Returns UI events."""
         dominant, other = self.tracker.hands.get(self.dominant), self.tracker.hands.get(self.other)
         events = []
+        if self.workspace is not None:
+            events = self.workspace.update(dominant, other, now)
+            if events:
+                if self.workspace.active:
+                    self._pointer_reset()  # release the button and end any resize before pausing
+                self._announce('workspace')
+            if self.workspace.active:
+                return events  # the hands are in the panels: no desktop actions
         if self.stretch is not None:
             commands, stretch_events = self.stretch.update(dominant, other, now)
             if self.stretch.active and self.air_mouse is not None:
@@ -224,6 +236,8 @@ class VisionService:
             self._send(WINDOW_SUBJECT, self.stretch.reset())
         if self.shortcuts is not None:
             self.shortcuts.reset()
+        if self.workspace is not None and not self.gesture:
+            self.workspace.reset()
 
     def _announce(self, source):
         self.publisher.emit_raw(STATE_SUBJECT, {**self.state(), 'source': source})

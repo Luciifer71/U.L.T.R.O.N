@@ -25,8 +25,8 @@ index fingertip that tightens as you pinch.
 ## What works today
 
 Gesture mode, the hand display, pose recognition, **both palms to exit**, the
-**air mouse** (G2), **window gestures** (G3) and **shortcut gestures** (G4) all
-work now.
+**air mouse** (G2), **window gestures** (G3), **shortcut gestures** (G4) and the
+**holographic workspace** (G5) all work now.
 
 ## Air mouse (G2)
 
@@ -118,7 +118,30 @@ Your right hand stays the mouse, so these are made with your **left** hand (the
   `clipboard.copy_paste`, `screen.screenshot`, `system.lock`) and only happens
   while gesture mode is on.
 
-### Recording a problem
+## Holographic workspace (G5)
+
+While gesture mode is on, four see-through panels float around the entity:
+**current task** (with its latest steps), **transcript** (the last few lines),
+**system** (CPU and memory) and **time**. They show only what the UI already
+receives.
+
+- **Reach in:** hold the **rock sign** with the right hand (index and pinky up)
+  for 1 s. This is *workspace focus*: the panels brighten, and the air mouse,
+  window gestures and shortcuts pause, so a pinch can never click your desktop. A
+  held mouse button is released first.
+- **Grab and move:** pinch a panel with either hand; it follows your fingers.
+  Each hand can hold its own panel.
+- **Closer / further:** while holding, bring your hand nearer the camera to pull
+  the panel closer (bigger), or move it back to push the panel away (smaller).
+- **Put away:** let go with a quick flick and the panel disappears. Every panel
+  comes back the next time you reach in.
+- **Leave:** hold the rock sign again, or leave both hands without a pinch for
+  15 s. Turning gesture mode off also ends it.
+- **Remembered:** where you put each panel, and its size, is saved in the UI and
+  comes back after a restart.
+
+Nothing is drawn, and no work is done, while gesture mode is off.
+
 
 If a gesture is missed, set `ULTRON_GESTURE_RECORD=1` in `.env`, restart, repeat
 the gesture a few times, then send the file from `runtime/gesture-recordings/`.
@@ -151,6 +174,7 @@ action went live.
 | `fist_hold` | other | `system.lock` | G4 | Hold a fist for 2 s: lock the PC (thumbs up within 5 s to confirm) |
 | `both_palms` | both | `gesture.exit` | G1 | Both palms to the camera for 1 s: leave gesture mode |
 | `both_palms_push` | both | `system.stop` | G4 | Both palms pushed toward the camera: STOP everything (Ops Stop) |
+| `rock_hold` | dominant | `workspace.focus` | G5 | Hold the rock sign (index and pinky up) for 1 s: reach into the holographic panels; again to leave |
 
 To change a mapping, edit `config/gestures.json` (and this table) and restart the
 vision service. Unknown gestures or actions are refused at startup, and

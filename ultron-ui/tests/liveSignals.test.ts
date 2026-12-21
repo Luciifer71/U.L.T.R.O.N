@@ -221,6 +221,16 @@ describe('gesture mode', () => {
     assert.equal(live.state.lastGesture, null)
   })
 
+  test('workspace focus follows the vision state and ends with gesture mode', () => {
+    const live = createLiveSignals(seeded())
+    live.handle('ultron.vision.state', { gesture: true, workspace: true }, 0)
+    assert.equal(live.state.workspace, true)
+    live.handle('ultron.vision.state', { gesture: true, workspace: false }, 1)
+    assert.equal(live.state.workspace, false)
+    live.handle('ultron.vision.state', { gesture: false, workspace: true }, 2)
+    assert.equal(live.state.workspace, false)
+  })
+
   test('malformed hands are dropped, never drawn', () => {
     assert.deepEqual(parseHands('nope'), [])
     assert.equal(parseHands([hand('Middle')]).length, 0)

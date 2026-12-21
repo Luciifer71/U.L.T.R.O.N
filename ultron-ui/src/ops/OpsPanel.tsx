@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import './ops.css'
+import HoloWorkspace from '../workspace/HoloWorkspace'
 import { useOps, type Link, type OpsSnapshot, type TranscriptEntry, type VisionState } from './useOps'
 
 const STORAGE_KEY = 'ultron.ops.open'
@@ -85,15 +86,23 @@ export default function OpsPanel() {
     return () => window.clearTimeout(timer)
   }, [notice, setNotice])
 
+  // The holographic panels show the same data, so they share this connection.
+  const workspace = <HoloWorkspace snapshot={snapshot} transcript={transcript} />
+
   if (!open) {
     return (
+      <>
+      {workspace}
       <button className="ops-toggle" onClick={() => setOpen(true)} title="Open operations panel (`)">
         <span className={`ops-dot ops-dot--${link}`} /> Ops
       </button>
+      </>
     )
   }
 
   return (
+    <>
+    {workspace}
     <aside className="ops-panel" aria-label="Ultron operations">
       <header className="ops-header">
         <div className="ops-title">
@@ -120,6 +129,7 @@ export default function OpsPanel() {
       <HealthSection snapshot={snapshot} link={link} />
       <RecentSection snapshot={snapshot} />
     </aside>
+    </>
   )
 }
 

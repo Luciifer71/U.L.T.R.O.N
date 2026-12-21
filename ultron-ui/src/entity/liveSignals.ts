@@ -15,7 +15,7 @@ import { RING_COUNT } from './entityConfig.ts'
      ultron.signal.gaze     → (optional camera) the entity notices you arrive
      ultron.signal.hands    → tracked hands for the holographic hands (gesture mode)
      ultron.signal.gesture  → recognised poses, shown in the gesture HUD
-     ultron.vision.state    → whether gesture mode is on
+     ultron.vision.state    → whether gesture mode and workspace focus are on
 
    Display only: nothing here ever sends a message or acts.
    With no backend connected every value rests at zero and
@@ -136,6 +136,8 @@ export function createLiveSignals(random: () => number = Math.random) {
     notices: 0,
     // Gesture mode.
     gestureMode: false,
+    /** Workspace focus (G5): the hands handle the holographic panels, not the desktop. */
+    workspace: false,
     gestureError: null as string | null,
     gestureErrorAt: -Infinity,
     hands: [] as TrackedHand[],
@@ -250,6 +252,7 @@ export function createLiveSignals(random: () => number = Math.random) {
       case 'ultron.vision.state': {
         const wasOn = state.gestureMode
         state.gestureMode = data.gesture === true
+        state.workspace = state.gestureMode && data.workspace === true
         state.gestureError = typeof data.error === 'string' && data.error ? data.error : null
         if (state.gestureError) state.gestureErrorAt = now
         if (state.gestureMode && !wasOn) state.lastGesture = null
