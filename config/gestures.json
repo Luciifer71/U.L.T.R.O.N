@@ -18,6 +18,7 @@
     {"gesture": "frame", "hands": "both", "action": "screen.screenshot", "stage": "G4", "description": "Both hands in an L (index up, thumb out): screenshot"},
     {"gesture": "fist_hold", "hands": "other", "action": "system.lock", "stage": "G4", "confirm": true, "description": "Hold a fist for 2 s: lock the PC (thumbs up within 5 s to confirm)"},
     {"gesture": "both_palms", "hands": "both", "action": "gesture.exit", "stage": "G1", "description": "Both palms to the camera for 1 s: leave gesture mode"},
-    {"gesture": "both_palms_push", "hands": "both", "action": "system.stop", "stage": "G4", "description": "Both palms pushed toward the camera: STOP everything (Ops Stop)"}
+    {"gesture": "both_palms_push", "hands": "both", "action": "system.stop", "stage": "G4", "description": "Both palms pushed toward the camera: STOP everything (Ops Stop)"},
+    {"gesture": "rock_hold", "hands": "dominant", "action": "workspace.focus", "stage": "G5", "description": "Hold the rock sign (index and pinky up) for 1 s: reach into the holographic panels; again to leave"}
   ]
 }

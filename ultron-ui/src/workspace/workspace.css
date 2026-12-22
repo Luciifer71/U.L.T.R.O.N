@@ -1,0 +1,167 @@
+/* Holographic workspace (G5). Sizes match PANEL_W / PANEL_H in workspaceLayout.ts. */
+
+.holo-workspace {
+  position: fixed;
+  inset: 0;
+  perspective: 1200px;
+  pointer-events: none;
+  font: 13px/1.4 system-ui, 'Segoe UI', sans-serif;
+  color: #cfe0ff;
+  text-align: left;
+}
+
+.holo-panel {
+  position: absolute;
+  width: 24vw;
+  height: 22vh;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  overflow: hidden;
+  border: 1px solid rgba(110, 160, 255, 0.35);
+  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(40, 80, 170, 0.18), rgba(10, 20, 50, 0.1));
+  box-shadow: 0 0 18px rgba(70, 130, 255, 0.18), inset 0 0 24px rgba(70, 130, 255, 0.08);
+  opacity: 0.55;
+  transition: opacity 0.25s, border-color 0.2s, box-shadow 0.2s;
+}
+
+.holo-workspace--focus .holo-panel {
+  opacity: 0.9;
+  border-color: rgba(140, 185, 255, 0.6);
+}
+
+.holo-panel--held {
+  border-color: rgba(190, 220, 255, 0.95);
+  box-shadow: 0 0 30px rgba(110, 170, 255, 0.45), inset 0 0 30px rgba(110, 170, 255, 0.15);
+}
+
+.holo-panel--away {
+  opacity: 0 !important;
+  visibility: hidden;
+}
+
+.holo-panel h3 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: #8fbaff;
+}
+
+.holo-panel p,
+.holo-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.holo-strong {
+  color: #eef4ff;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.holo-dim {
+  color: rgba(190, 210, 255, 0.55);
+}
+
+.holo-steps {
+  margin-top: 6px !important;
+}
+
+.holo-step,
+.holo-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.holo-step::before {
+  content: '○ ';
+}
+
+.holo-step--busy::before {
+  content: '◐ ';
+  color: #8fbaff;
+}
+
+.holo-step--good::before {
+  content: '● ';
+  color: #7fe0b0;
+}
+
+.holo-step--bad::before {
+  content: '✕ ';
+  color: #ff8a8a;
+}
+
+.holo-line--you {
+  color: rgba(200, 215, 255, 0.7);
+}
+
+.holo-line--ultron {
+  color: #eef4ff;
+}
+
+.holo-gauge {
+  display: grid;
+  grid-template-columns: 4.5em 1fr 3em;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.holo-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(110, 160, 255, 0.15);
+  overflow: hidden;
+}
+
+.holo-bar span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #4f8dff, #a9cbff);
+}
+
+.holo-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.holo-time {
+  font-size: 34px;
+  font-weight: 300;
+  color: #eef4ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.holo-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  margin: 0;
+  transform: translateX(-50%);
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(143, 186, 255, 0.7);
+}
+
+.holo-hint--on,
+.holo-workspace--focus .holo-hint--off {
+  display: none;
+}
+
+.holo-workspace--focus .holo-hint--on {
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .holo-panel {
+    transition: none;
+  }
+}

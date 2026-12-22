@@ -38,9 +38,9 @@ not endless inference, unlimited retries or an assistant that cannot be stopped.
 - [x] G2: air mouse: pointer, click, double-click, drag, scroll (action daemon, gesture mode only, audited).
 - [x] G3: windows: grab and move, throw to the monitor in any direction (real monitor
       layout), two-hand resize.
-- [ ] G4: clipboard grab/release, swipes, twist volume, palm pause, frame screenshot,
+- [x] G4: clipboard grab/release, swipes, twist volume, palm pause, frame screenshot,
       fist lock (always confirmed), both-palms push to stop.
-- [ ] G5: holographic workspace (panels you can grab in the UI).
+- [x] G5: holographic workspace (panels you can grab in the UI).
 - [ ] G6: custom gestures and per-user calibration; later a hologram output mode.
 
 ## Adopt OpenJarvis ideas (see `openjarvis-review.md`; independent implementations)

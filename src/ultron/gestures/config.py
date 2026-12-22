@@ -12,21 +12,21 @@ GESTURES = frozenset({
     'point', 'pinch_tap', 'double_pinch', 'pinch_hold', 'two_finger_scroll',
     'grab_move', 'grab_throw', 'two_hand_stretch', 'grab_release',
     'swipe_left', 'swipe_right', 'twist', 'palm_hold', 'frame', 'fist_hold',
-    'both_palms', 'both_palms_push',
+    'both_palms', 'both_palms_push', 'rock_hold',
 })
 
 ACTIONS = frozenset({
     'pointer.move', 'pointer.click', 'pointer.double_click', 'pointer.drag', 'pointer.scroll',
     'window.move', 'window.throw', 'window.resize', 'clipboard.copy_paste',
     'media.previous', 'media.next', 'media.play_pause', 'volume.adjust',
-    'screen.screenshot', 'system.lock', 'system.stop', 'gesture.exit',
+    'screen.screenshot', 'system.lock', 'system.stop', 'gesture.exit', 'workspace.focus',
 })
 
 # Actions that change something important must always ask first.
 MUST_CONFIRM = frozenset({'system.lock'})
 STAGES = ('G1', 'G2', 'G3', 'G4', 'G5', 'G6')
 # Stages whose actions are built and switched on; later rows are recognised only.
-LIVE_STAGES = ('G1', 'G2', 'G3', 'G4')
+LIVE_STAGES = ('G1', 'G2', 'G3', 'G4', 'G5')
 HANDS = ('dominant', 'other', 'both')
 
 
