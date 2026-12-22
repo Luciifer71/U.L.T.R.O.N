@@ -20,6 +20,7 @@ function read(): HudView {
     gestureErrorAt: s.gestureErrorAt,
     lastGesture: s.lastGesture,
     handsVisible: s.hands.length,
+    calibration: s.calibration,
     now: performance.now() / 1000,
   })
 }

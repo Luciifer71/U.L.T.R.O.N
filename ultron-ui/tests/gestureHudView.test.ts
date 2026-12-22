@@ -40,4 +40,16 @@ describe('gesture HUD air mouse', () => {
     const view = hudView({ ...base, lastGesture: { hand: 'Air mouse', pose: 'double_click', at: 9.9 } })
     assert.equal(view.pose, 'Air mouse · double click')
   })
+
+  test('calibration steps take over the heading, then the result shows briefly', () => {
+    const step = { step: 2, of: 4, prompt: 'Hold your right hand still at the top right corner', done: false, ok: false, at: 9 }
+    const view = hudView({ ...base, calibration: step })
+    assert.equal(view.title, 'Calibration 2 of 4')
+    assert.equal(view.pose, step.prompt)
+    assert.equal(view.stale, false)
+    const done = { ...step, step: 0, done: true, ok: true, prompt: 'Calibration done.', at: 9 }
+    assert.equal(hudView({ ...base, calibration: done }).title, 'Calibration done')
+    assert.equal(hudView({ ...base, calibration: { ...done, ok: false } }).title, 'Calibration cancelled')
+    assert.equal(hudView({ ...base, calibration: done, now: 30 }).title, 'Gesture mode')
+  })
 })

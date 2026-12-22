@@ -35,6 +35,7 @@ from ultron.gestures.pointer import POINTER_SUBJECT, AirMouse, enabled_actions
 from ultron.gestures.windows import WINDOW_SUBJECT, StretchDetector, ThrowDetector
 from ultron.gestures.motions import SHORTCUT_SUBJECT, ShortcutGestures
 from ultron.gestures.workspace import WorkspaceFocus
+from ultron.gestures.calibration import ReachCalibration, load_profile, save_profile
 from ultron.gestures.tracker import GestureTracker
 
 # Most laptop webcams have a 16:9 sensor. Asking for 4:3 (640x480) makes the
@@ -46,7 +47,7 @@ GESTURE_HEIGHT = 720
 GESTURE_RATE_HZ = 30.0
 PRESENCE_RATE_HZ = 10.0
 HAND_MODEL = 'hand_landmarker.task'
-COMMANDS = frozenset({'gesture_on', 'gesture_off', 'gesture_toggle', 'status'})
+COMMANDS = frozenset({'gesture_on', 'gesture_off', 'gesture_toggle', 'status', 'calibrate', 'calibrate_cancel'})
 SHORTCUT_ACTIONS = frozenset({'clipboard.copy_paste', 'media.previous', 'media.next', 'media.play_pause',
                               'volume.adjust', 'screen.screenshot', 'system.lock', 'system.stop'})
 SPOKEN_SOURCES = frozenset({'clap', 'gesture', 'idle'})  # voice and panel requests answer for themselves
@@ -114,7 +115,7 @@ class MediaPipeHands:
 
 class VisionService:
     def __init__(self, publisher, *, open_camera, make_hands, make_faces, presence_enabled=False,
-                 clock=time.monotonic, speak=None, config=None, air_mouse=True, recorder=None):
+                 clock=time.monotonic, speak=None, config=None, air_mouse=True, recorder=None, profile_path=None):
         self.publisher = publisher
         self._open_camera = open_camera
         self._make_hands = make_hands
@@ -147,36 +148,85 @@ class VisionService:
         # Workspace focus (G5): the hands grab the UI's panels; desktop gestures pause.
         self.workspace = WorkspaceFocus() if air_mouse and 'workspace.focus' in window_actions else None
         self.recorder = recorder  # opt-in landmark recording (ULTRON_GESTURE_RECORD=1)
+        # Reach calibration (G6): the air mouse uses the area saved for this user.
+        self.profile_path = profile_path
+        self.calibration = None  # a ReachCalibration while one runs
+        if self.air_mouse is not None and profile_path is not None:
+            self.air_mouse.area = load_profile(profile_path)
         self.wake = asyncio.Event()
 
     # ---- control --------------------------------------------------------
     def state(self):
         return {'gesture': self.gesture, 'presence': self.presence_enabled,
                 'camera': self.camera is not None, 'error': self.error,
-                'workspace': self.workspace is not None and self.workspace.active}
+                'workspace': self.workspace is not None and self.workspace.active,
+                'calibrating': self.calibration is not None}
 
     def control(self, command, source='unknown'):
         """Apply a control command; returns the new state. Unknown commands change nothing."""
         if command not in COMMANDS:
             return self.state()
+        if command == 'calibrate_cancel':
+            if self.calibration is not None:
+                self.calibration = None
+                self._announce('calibration')
+            return self.state()
+        if command == 'calibrate' and (self.air_mouse is None or self.calibration is not None):
+            return self.state()  # nothing to calibrate, or already calibrating
         wanted = {'gesture_on': True, 'gesture_off': False,
-                  'gesture_toggle': not self.gesture}.get(command, self.gesture)
+                  'gesture_toggle': not self.gesture, 'calibrate': True}.get(command, self.gesture)
         if wanted != self.gesture:
             self.gesture = wanted
             self.error = None
             if not wanted:
+                self.calibration = None
                 self._pointer_reset()
             if wanted:
                 self.tracker.reset(self.clock())
             logger.info('[VISION] Gesture mode %s (%s).', 'ON' if wanted else 'OFF', source)
             self._announce(source)
             self.wake.set()
+        if command == 'calibrate' and self.gesture:
+            self._start_calibration()
         return self.state()
+
+    def _start_calibration(self):
+        """Pause every desktop gesture and ask for the first corner."""
+        self._pointer_reset()  # release the button and end any resize first
+        if self.workspace is not None:
+            self.workspace.reset()
+        self.calibration = ReachCalibration()
+        events, speech = self.calibration.start(self.clock())
+        self._announce('calibration')
+        self._calibration_output(events, speech)
+
+    def _calibration_output(self, events, speech):
+        for event in events:
+            self.publisher.emit('gesture', event)
+        for text in speech:
+            if self.speak:
+                self.speak(text)
+
+    def _calibration_step(self, dominant, now):
+        events, speech = self.calibration.update(dominant, now)
+        if not self.calibration.active:
+            area = self.calibration.area
+            self.calibration = None
+            if area is not None:
+                self.air_mouse.area = area
+                if self.profile_path is not None and not save_profile(self.profile_path, area):
+                    speech = speech + ["I couldn't save it, so it lasts until ULTRON restarts."]
+                logger.info('[VISION] Air-mouse reach calibrated: %s', area)
+            self._announce('calibration')
+        self._calibration_output(events, speech)
 
     def _hand_actions(self, now):
         """Air mouse and window gestures for this frame. Returns UI events."""
         dominant, other = self.tracker.hands.get(self.dominant), self.tracker.hands.get(self.other)
         events = []
+        if self.calibration is not None:
+            self._calibration_step(dominant, now)
+            return events  # calibrating: no desktop actions
         if self.workspace is not None:
             events = self.workspace.update(dominant, other, now)
             if events:
@@ -420,6 +470,7 @@ def open_camera_at(width, height):
 
 async def main():
     from nats.aio.client import Client as NATS
+    from ultron.paths import project_root
     logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
     nc = NATS()
     await nc.connect(os.getenv('NATS_URL', 'nats://127.0.0.1:4222'), max_reconnect_attempts=-1,
@@ -438,6 +489,7 @@ async def main():
         speak=speak,
         config=load_gesture_config(),
         recorder=gesture_recorder(),
+        profile_path=project_root() / 'runtime' / 'gesture-profile.json',
         air_mouse=os.getenv('ULTRON_AIR_MOUSE', '1').strip() != '0',
     )
 

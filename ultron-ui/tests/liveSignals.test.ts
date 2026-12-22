@@ -221,6 +221,22 @@ describe('gesture mode', () => {
     assert.equal(live.state.lastGesture, null)
   })
 
+  test('calibration steps are tracked; gesture mode ending drops an unfinished one', () => {
+    const live = createLiveSignals(seeded())
+    live.handle('ultron.vision.state', { gesture: true, calibrating: true }, 0)
+    live.handle('ultron.signal.gesture', { type: 'calibration', step: 1, of: 4, prompt: 'Hold top left' }, 0.1)
+    assert.deepEqual(live.state.calibration, { step: 1, of: 4, prompt: 'Hold top left', done: false, ok: false, at: 0.1 })
+    live.handle('ultron.signal.gesture', { type: 'calibration', step: 9, of: 4, prompt: 'bad' }, 0.2)
+    assert.equal(live.state.calibration, null, 'malformed steps are dropped')
+    live.handle('ultron.signal.gesture', { type: 'calibration', step: 2, of: 4, prompt: 'Hold top right' }, 0.3)
+    live.handle('ultron.vision.state', { gesture: false, calibrating: false }, 0.4)
+    assert.equal(live.state.calibration, null)
+    live.handle('ultron.signal.gesture', { type: 'calibration', step: 0, of: 4, done: true, ok: true, prompt: 'Done' }, 1)
+    live.handle('ultron.vision.state', { gesture: true, calibrating: false }, 1.1)
+    const result = live.state.calibration as { done: boolean } | null // TS narrowed it to null above
+    assert.equal(result?.done, true, 'a finished result stays to be shown')
+  })
+
   test('workspace focus follows the vision state and ends with gesture mode', () => {
     const live = createLiveSignals(seeded())
     live.handle('ultron.vision.state', { gesture: true, workspace: true }, 0)

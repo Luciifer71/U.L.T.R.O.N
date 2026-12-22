@@ -105,6 +105,15 @@ export function parseHands(value: unknown): TrackedHand[] {
   return hands
 }
 
+export type Calibration = { step: number; of: number; prompt: string; done: boolean; ok: boolean; at: number }
+
+export function parseCalibration(data: Record<string, unknown>, now: number): Calibration | null {
+  const { step, of, prompt } = data
+  if (typeof step !== 'number' || typeof of !== 'number' || typeof prompt !== 'string') return null
+  if (!Number.isInteger(step) || !Number.isInteger(of) || of < 1 || of > 10 || step < 0 || step > of) return null
+  return { step, of, prompt: prompt.slice(0, 160), done: data.done === true, ok: data.ok === true, at: now }
+}
+
 export function wordCount(text: unknown) {
   return typeof text === 'string' ? text.trim().split(/\s+/).filter(Boolean).length : 0
 }
@@ -138,6 +147,8 @@ export function createLiveSignals(random: () => number = Math.random) {
     gestureMode: false,
     /** Workspace focus (G5): the hands handle the holographic panels, not the desktop. */
     workspace: false,
+    /** Reach calibration (G6): the current step, or how it ended. */
+    calibration: null as Calibration | null,
     gestureError: null as string | null,
     gestureErrorAt: -Infinity,
     hands: [] as TrackedHand[],
@@ -247,6 +258,8 @@ export function createLiveSignals(random: () => number = Math.random) {
           state.lastGesture = { hand: 'Window', pose: WINDOW_LABELS[data.action], at: now }
         } else if (data.type === 'shortcut' && typeof data.action === 'string' && Object.hasOwn(SHORTCUT_LABELS, data.action)) {
           state.lastGesture = { hand: 'Shortcut', pose: SHORTCUT_LABELS[data.action], at: now }
+        } else if (data.type === 'calibration') {
+          state.calibration = parseCalibration(data, now)
         }
         break
       case 'ultron.vision.state': {
@@ -257,6 +270,8 @@ export function createLiveSignals(random: () => number = Math.random) {
         if (state.gestureError) state.gestureErrorAt = now
         if (state.gestureMode && !wasOn) state.lastGesture = null
         if (!state.gestureMode) state.hands = []
+        // Ended without a result (e.g. gesture mode turned off): drop the step shown.
+        if (data.calibrating !== true && state.calibration && !state.calibration.done) state.calibration = null
         break
       }
       case 'ultron.intent':

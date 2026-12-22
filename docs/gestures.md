@@ -118,6 +118,25 @@ Your right hand stays the mouse, so these are made with your **left** hand (the
   `clipboard.copy_paste`, `screen.screenshot`, `system.lock`) and only happens
   while gesture mode is on.
 
+### Fitting the air mouse to your reach (G6)
+
+By default a fixed central part of the camera picture covers the whole desktop.
+To fit it to the area **you** comfortably reach, say **"calibrate gestures"** or
+press **Calibrate** in the Ops panel:
+
+1. Gesture mode turns on if it was off. While calibrating, the air mouse, window
+   gestures, shortcuts and workspace focus pause (a held button is released).
+2. ULTRON says, and the GESTURE MODE heading shows, each step: hold your right hand
+   still for about a second at the **top-left**, **top-right**, **bottom-right** and
+   **bottom-left** corners you can comfortably reach.
+3. Those four points become the new area, pulled in slightly so the screen edges
+   are easy to reach. The air mouse uses it at once, and it is saved in
+   `runtime/gesture-profile.json`, so it comes back after a restart.
+
+An area that is too small, a corner not held within 20 s, turning gesture mode
+off, or saying **"cancel calibration"** stops it and keeps the old area. Delete
+`runtime/gesture-profile.json` to go back to the default.
+
 ## Holographic workspace (G5)
 
 While gesture mode is on, four see-through panels float around the entity:

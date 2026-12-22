@@ -131,18 +131,29 @@ class IntentInbox:
             reply = await self.nc.request(VISION_CONTROL, json.dumps(
                 {'command': command, 'source': 'voice'}).encode(), timeout=1.5)
             state = json.loads(reply.data.decode())
-            if state.get('gesture'):
+            silent = False
+            if command == 'calibrate':
+                # The vision service speaks each calibration step itself.
+                ok = bool(state.get('calibrating'))
+                silent = ok
+                text = 'Starting gesture calibration.' if ok else (
+                    "I couldn't start calibration: " + str(state.get('error') or 'the air mouse is off') + '.')
+            elif command == 'calibrate_cancel':
+                ok = True
+                text = 'Calibration cancelled.'
+            elif state.get('gesture'):
                 text = 'Gesture mode on. Show me your hands.'
             elif command == 'gesture_on':
                 text = "I couldn't start gesture mode: " + str(state.get('error') or 'the camera is unavailable') + '.'
             else:
                 text = 'Gesture mode off.'
-            ok = bool(state.get('gesture')) == (command == 'gesture_on')
+            if command in ('gesture_on', 'gesture_off'):
+                ok = bool(state.get('gesture')) == (command == 'gesture_on')
         except Exception:
             text = 'The vision service is not running, so gesture mode is unavailable.'
-            ok = False
+            ok = silent = False
         await self.nc.publish('ultron.voice', json.dumps({
-            'text': text, 'speech': text, 'requestId': request_id,
+            'text': text, 'speech': text, 'silent': silent, 'requestId': request_id,
             'execution': {'success': ok, 'error': None if ok else 'gesture_mode'}}).encode())
 
     def clear_pending(self):

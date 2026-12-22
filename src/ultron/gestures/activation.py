@@ -22,13 +22,24 @@ _OFF = (
     r"(?:turn off|switch off|stop|disable|deactivate|exit|leave|close) (?:the )?(?:gesture|gestures|hand)(?: mode| control| tracking)?",
     r"(?:gesture|gestures|hand)(?: mode| control| tracking)? (?:off|stop)",
 )
+_CALIBRATE = (
+    r"(?:calibrate|recalibrate) (?:the |my )?(?:gesture|gestures|hand|hands|air mouse)(?: mode| control| tracking| reach)?",
+    r"(?:start |run |begin |do )?(?:a )?(?:gesture|hand|air mouse) calibration",
+)
+_CALIBRATE_CANCEL = (
+    r"(?:stop|cancel|end|abort|quit) (?:the )?(?:gesture |hand |air mouse )?calibration",
+)
 
 
 def gesture_command(prompt):
-    """'gesture_on', 'gesture_off' or None for a whole spoken/typed request."""
+    """'gesture_on', 'gesture_off', 'calibrate', 'calibrate_cancel' or None for a whole spoken/typed request."""
     if not isinstance(prompt, str) or len(prompt) > 120:
         return None
     text = re.sub(r"\s+", " ", prompt.strip().lower().rstrip('.!?')).strip()
+    for command, patterns in (('calibrate_cancel', _CALIBRATE_CANCEL), ('calibrate', _CALIBRATE)):
+        for pattern in patterns:
+            if re.fullmatch(_PREFIX + pattern + r"(?: please)?(?: now)?", text):
+                return command
     for pattern in _OFF:
         if re.fullmatch(_PREFIX + pattern + r"(?: please)?(?: now)?", text):
             return 'gesture_off'

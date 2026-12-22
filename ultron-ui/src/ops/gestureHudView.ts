@@ -6,6 +6,8 @@ export type HudInput = {
   gestureErrorAt: number
   lastGesture: { hand: string; pose: string; at: number } | null
   handsVisible: number
+  /** Reach calibration step, or how it ended (see liveSignals). */
+  calibration?: { step: number; of: number; prompt: string; done: boolean; ok: boolean; at: number } | null
   now: number
 }
 
@@ -19,6 +21,7 @@ export type HudView = {
 
 const POSE_FRESH = 2.5 // seconds a recognised pose stays bright
 const ERROR_SHOWN = 8 // seconds a "could not start" message stays up
+const CALIBRATION_RESULT_SHOWN = 6 // seconds "Calibration done / cancelled" stays up
 
 export function poseLabel(pose: string) {
   return pose.replace(/_/g, ' ')
@@ -28,6 +31,11 @@ export function hudView(input: HudInput): HudView {
   const error = input.gestureError && input.now - input.gestureErrorAt < ERROR_SHOWN ? input.gestureError : null
   if (!input.gestureMode) {
     return { visible: !!error, title: 'Gesture mode off', pose: null, stale: false, error }
+  }
+  const cal = input.calibration
+  if (cal && (!cal.done || input.now - cal.at < CALIBRATION_RESULT_SHOWN)) {
+    const title = !cal.done ? `Calibration ${cal.step} of ${cal.of}` : cal.ok ? 'Calibration done' : 'Calibration cancelled'
+    return { visible: true, title, pose: cal.prompt, stale: false, error: null }
   }
   const last = input.lastGesture
   const pose = last && last.pose !== 'unknown' ? `${last.hand} · ${poseLabel(last.pose)}` : null
