@@ -58,7 +58,7 @@ export type TranscriptEntry = {
   cancelled?: boolean
 }
 
-export type VisionState = { gesture: boolean; camera: boolean; error: string | null }
+export type VisionState = { gesture: boolean; camera: boolean; error: string | null; calibrating: boolean }
 
 function parseVision(data: Record<string, unknown> | null): VisionState | null {
   if (!data || typeof data.gesture !== 'boolean') return null
@@ -66,6 +66,7 @@ function parseVision(data: Record<string, unknown> | null): VisionState | null {
     gesture: data.gesture,
     camera: data.camera === true,
     error: typeof data.error === 'string' && data.error ? data.error : null,
+    calibrating: data.calibrating === true,
   }
 }
 
@@ -245,7 +246,7 @@ export function useOps(enabled: boolean) {
     }
   }, [])
 
-  const toggleGesture = useCallback(async () => {
+  const visionControl = useCallback(async (command: 'gesture_toggle' | 'calibrate') => {
     const nc = connection.current
     if (!nc || nc.isClosed()) {
       setNotice('Not connected to Ultron.')
@@ -254,13 +255,14 @@ export function useOps(enabled: boolean) {
     try {
       const reply = await nc.request(
         VISION_CONTROL_SUBJECT,
-        JSON.stringify({ command: 'gesture_toggle', source: 'ops' }),
+        JSON.stringify({ command, source: 'ops' }),
         { timeout: REQUEST_TIMEOUT_MS },
       )
       const state = parseVision(readJson(reply.data))
       if (state) {
         setVision(state)
         if (state.error) setNotice(`Gesture mode could not start: ${state.error}`)
+        else if (command === 'calibrate' && !state.calibrating) setNotice('Calibration needs the air mouse, which is turned off.')
       }
     } catch {
       setVision(null)
@@ -268,5 +270,8 @@ export function useOps(enabled: boolean) {
     }
   }, [])
 
-  return { link, snapshot, transcript, notice, setNotice, sendCommand, stop, vision, toggleGesture }
+  const toggleGesture = useCallback(() => visionControl('gesture_toggle'), [visionControl])
+  const calibrate = useCallback(() => visionControl('calibrate'), [visionControl])
+
+  return { link, snapshot, transcript, notice, setNotice, sendCommand, stop, vision, toggleGesture, calibrate }
 }

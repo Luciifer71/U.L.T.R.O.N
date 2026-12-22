@@ -62,7 +62,7 @@ function isTypingTarget(target: EventTarget | null) {
 
 export default function OpsPanel() {
   const [open, setOpen] = useState(readOpen)
-  const { link, snapshot, transcript, notice, setNotice, sendCommand, stop, vision, toggleGesture } = useOps(true)
+  const { link, snapshot, transcript, notice, setNotice, sendCommand, stop, vision, toggleGesture, calibrate } = useOps(true)
 
   useEffect(() => {
     try {
@@ -121,7 +121,12 @@ export default function OpsPanel() {
       <p className="ops-hint">Stops speech, drops queued requests and stops the current task before its next step. A step already running finishes; nothing is undone.</p>
       {notice && <p className="ops-notice" role="status">{notice}</p>}
 
-      <GestureToggle vision={vision} disabled={link === 'offline'} onToggle={() => void toggleGesture()} />
+      <GestureToggle
+        vision={vision}
+        disabled={link === 'offline'}
+        onToggle={() => void toggleGesture()}
+        onCalibrate={() => void calibrate()}
+      />
 
       <CurrentSection snapshot={snapshot} />
       <TranscriptSection transcript={transcript} />
@@ -133,7 +138,12 @@ export default function OpsPanel() {
   )
 }
 
-function GestureToggle({ vision, disabled, onToggle }: { vision: VisionState | null; disabled: boolean; onToggle: () => void }) {
+function GestureToggle({ vision, disabled, onToggle, onCalibrate }: {
+  vision: VisionState | null
+  disabled: boolean
+  onToggle: () => void
+  onCalibrate: () => void
+}) {
   const on = vision?.gesture === true
   const status = !vision ? 'Vision service not running' : on ? 'Camera on · tracking your hands' : 'Camera off'
   return (
@@ -146,6 +156,14 @@ function GestureToggle({ vision, disabled, onToggle }: { vision: VisionState | n
         title="Also: double clap, or say “Ultron, gesture mode”. Both palms for 1 s turns it off."
       >
         Gesture mode {on ? 'on' : 'off'}
+      </button>
+      <button
+        className={`ops-gesture-button${vision?.calibrating ? ' ops-gesture-button--on' : ''}`}
+        onClick={onCalibrate}
+        disabled={disabled || !vision || vision.calibrating}
+        title="Fit the air mouse to your reach: hold your right hand at four corners. Also: say “calibrate gestures”."
+      >
+        Calibrate
       </button>
       <span className="ops-meta">{status}</span>
     </div>

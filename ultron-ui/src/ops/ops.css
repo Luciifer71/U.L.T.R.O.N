@@ -285,6 +285,8 @@
 }
 
 .gesture-hud-pose {
+  max-width: 80vw;
+  text-align: center;
   font-size: 11px;
   letter-spacing: 0.22em;
   color: #d8e6ff;

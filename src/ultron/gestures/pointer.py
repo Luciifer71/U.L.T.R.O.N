@@ -155,6 +155,7 @@ class AirMouse:
     beyond_slop: int = 0
     pending: tuple | None = None  # (time, target, raw) of a press waiting to see if both hands pinch
     blocked: bool = False  # a two-hand gesture owns this pinch: no button press until it opens
+    area: tuple = ACTIVE_AREA  # picture box covering the desktop (calibrated per user, see calibration.py)
 
     def update(self, hand, now, defer=False):
         """Feed the dominant hand (tracker state or None). Returns (commands, events).
@@ -192,7 +193,7 @@ class AirMouse:
             self.history.clear()
             self.recent.clear()
             self.active = True
-        current = to_desktop(*landmarks[KNUCKLE][:2])
+        current = to_desktop(*landmarks[KNUCKLE][:2], self.area)
         self.recent.append(current)
         # Average of the last few unsmoothed positions: quick to follow the hand
         # (no catch-up lag like the cursor filter) yet steady against jitter.
