@@ -1,55 +1,129 @@
-"""Air-mouse reach calibration (G6): four held corners make the user's own reach box."""
+"""Gesture calibration (G6): four held corners make the user's reach box; a held pinch and
+fist set the user's pinch level and the press ceiling."""
 import json
 from types import SimpleNamespace
 
 from ultron.gestures.calibration import (
     CORNERS,
     MARGIN,
+    PINCH_STEPS,
     STEP_TIMEOUT_SEC,
-    ReachCalibration,
+    GestureCalibration,
+    Profile,
     load_profile,
+    measured_pinch,
+    pinch_ceiling,
     reach_area,
     save_profile,
     valid_area,
 )
-from ultron.gestures.pointer import ACTIVE_AREA
+from ultron.gestures.pointer import ACTIVE_AREA, PinchDetector
 
 FPS = 30
 TL, TR, BR, BL = (0.25, 0.2), (0.75, 0.2), (0.75, 0.7), (0.25, 0.7)
 
 
-def hand(x, y):
-    return SimpleNamespace(near=True, engaged=True, landmarks=[(x, y, 0.0)] * 21)
+def hand(x, y, pose='open_palm', pinch=1.0, pinch_2d=1.0):
+    return SimpleNamespace(near=True, engaged=True, landmarks=[(x, y, 0.0)] * 21,
+                           pose=pose, pinch=pinch, pinch_2d=pinch_2d)
+
+
+PINCHED = {'pose': 'pinch', 'pinch': 0.2, 'pinch_2d': 0.1}
+FIST = {'pose': 'fist', 'pinch': 0.4, 'pinch_2d': 0.3}
 
 
 class Run:
-    def __init__(self):
-        self.cal = ReachCalibration()
+    def __init__(self, steps=None):
+        self.cal = GestureCalibration()
         self.now = 0.0
-        self.events, self.speech = self.cal.start(self.now)
+        self.events, self.speech = self.cal.start(self.now, *([steps] if steps else []))
 
-    def hold(self, point, seconds=1.2, jitter=0.0):
+    def hold(self, point=(0.5, 0.5), seconds=1.2, jitter=0.0, **shape):
         for i in range(int(seconds * FPS)):
             self.now += 1 / FPS
             offset = jitter if i % 2 else -jitter
-            events, speech = self.cal.update(hand(point[0] + offset, point[1]), self.now)
+            events, speech = self.cal.update(hand(point[0] + offset, point[1], **shape), self.now)
             self.events += events
             self.speech += speech
         return self
 
+    def corners(self):
+        return self.hold(TL).hold(TR).hold(BR).hold(BL)
 
-def test_four_held_corners_make_the_reach_box_with_a_margin():
+    def pinch_and_fist(self, pinch=PINCHED, fist=FIST):
+        return self.hold(**pinch).hold(**fist)
+
+
+def test_four_corners_then_pinch_and_fist_make_the_whole_calibration():
     run = Run()
-    assert run.events[0]['step'] == 1 and run.events[0]['of'] == 4
+    assert run.events[0]['step'] == 1 and run.events[0]['of'] == 6
     assert 'top left' in run.speech[0] and run.speech[0].startswith('Gesture calibration.')
-    run.hold(TL).hold(TR).hold(BR).hold(BL)
-    assert [e['step'] for e in run.events] == [1, 2, 3, 4, 0]
+    run.corners()
+    assert run.cal.active and 'Pinch your thumb' in run.speech[-1]
+    run.pinch_and_fist()
+    assert [e['step'] for e in run.events] == [1, 2, 3, 4, 5, 6, 0]
     assert [c.replace('-', ' ') in s for c, s in zip(CORNERS, run.speech)] == [True] * 4
+    assert 'fist' in run.speech[5]
     assert not run.cal.active
     assert run.events[-1]['done'] and run.events[-1]['ok']
     expected = (0.25 + MARGIN, 0.2 + MARGIN, 0.75 - MARGIN, 0.7 - MARGIN)
     assert run.cal.area == tuple(round(v, 4) for v in expected)
+    assert run.cal.pinch == (0.2, 0.4)
     assert run.speech[-1].startswith('Calibration done')
+
+
+def test_pinch_only_calibration_has_two_steps():
+    run = Run(PINCH_STEPS)
+    assert run.events[0]['of'] == 2 and run.speech[0].startswith('Pinch calibration.')
+    run.pinch_and_fist()
+    assert [e['step'] for e in run.events] == [1, 2, 0]
+    assert run.cal.area is None and run.cal.pinch == (0.2, 0.4)
+    assert run.speech[-1] == 'Pinch calibration done.'
+
+
+def test_the_pinch_step_needs_touching_tips_and_the_fist_step_a_fist():
+    run = Run(PINCH_STEPS).hold(pose='open_palm', pinch=0.2, pinch_2d=0.5, seconds=2)
+    assert run.cal.step == 0, 'tips apart in the picture is not a pinch'
+    run.hold(pose='unknown', pinch=0.25, pinch_2d=0.1)  # the 2D cue alone counts
+    assert run.cal.step == 1
+    run.hold(pose='open_palm', pinch=0.4, seconds=2)
+    assert run.cal.active, 'only a fist completes the fist step'
+    run.hold(**FIST)
+    assert run.cal.pinch == (0.25, 0.4)
+
+
+def test_an_unsteady_pinch_does_not_count():
+    run = Run(PINCH_STEPS)
+    for i in range(int(2 * FPS)):
+        run.now += 1 / FPS
+        run.cal.update(hand(0.5, 0.5, pose='pinch', pinch=0.1 if i % 2 else 0.3, pinch_2d=0.1), run.now)
+    assert run.cal.step == 0
+
+
+def test_pinch_and_fist_too_alike_are_refused():
+    run = Run(PINCH_STEPS).pinch_and_fist(fist={**FIST, 'pinch': 0.23})
+    assert not run.cal.active and run.cal.pinch is None
+    assert run.events[-1]['ok'] is False and 'too alike' in run.speech[-1]
+
+
+def test_pinch_values_and_ceiling_rules():
+    assert measured_pinch(0.2, 0.4) == (0.2, 0.4)
+    assert measured_pinch(0.2, 0.25) is None  # too alike
+    assert measured_pinch(0.01, 0.4) is None  # implausibly low
+    assert measured_pinch(0.35, 0.6) is None  # too high to be a touch
+    assert measured_pinch(None, 0.4) is None
+    assert pinch_ceiling(0.36) == 0.36 - 0.03
+    assert pinch_ceiling(0.9) == 0.40
+
+
+def test_after_calibration_a_fist_reading_never_presses():
+    from ultron.gestures.calibration import apply_pinch
+    detector = PinchDetector()
+    apply_pinch(detector, 0.28, 0.32)  # a user whose fist reads low
+    press, _ = detector.thresholds()
+    assert press < 0.32
+    assert all(detector.update(0.32) is None for _ in range(10)), 'the fist reading is above the press level'
+    assert detector.update(0.25) == 'press'
 
 
 def test_a_moving_hand_never_counts_as_held():
@@ -79,8 +153,8 @@ def test_a_lost_hand_restarts_the_hold():
 
 
 def test_a_too_small_box_is_refused():
-    run = Run().hold((0.4, 0.4)).hold((0.6, 0.4)).hold((0.6, 0.6)).hold((0.4, 0.6))
-    assert not run.cal.active and run.cal.area is None
+    run = Run().hold((0.4, 0.4)).hold((0.6, 0.4)).hold((0.6, 0.6)).hold((0.4, 0.6)).pinch_and_fist()
+    assert not run.cal.active and run.cal.area is None and run.cal.pinch is None
     assert run.events[-1]['ok'] is False and 'too small' in run.speech[-1]
 
 
@@ -110,19 +184,31 @@ def test_area_validation():
     assert valid_area([-0.2, 0.1, 1.5, 0.9]) == (0.0, 0.1, 1.0, 0.9)
 
 
-def test_profile_saves_and_loads(tmp_path):
+def test_profile_saves_and_loads_each_part_without_wiping_the_other(tmp_path):
     path = tmp_path / 'runtime' / 'gesture-profile.json'
-    assert load_profile(path) == ACTIVE_AREA
+    assert load_profile(path) == Profile()
     assert save_profile(path, (0.2, 0.25, 0.8, 0.7))
-    assert load_profile(path) == (0.2, 0.25, 0.8, 0.7)
+    assert load_profile(path) == Profile((0.2, 0.25, 0.8, 0.7))
+    assert save_profile(path, touch=0.21, fist=0.38)
+    assert load_profile(path) == Profile((0.2, 0.25, 0.8, 0.7), 0.21, 0.38)
+    assert save_profile(path, touch=0.19)  # learned during use: keeps reach and fist
+    assert load_profile(path) == Profile((0.2, 0.25, 0.8, 0.7), 0.19, 0.38)
+    assert save_profile(path, (0.1, 0.1, 0.9, 0.9))
+    assert load_profile(path) == Profile((0.1, 0.1, 0.9, 0.9), 0.19, 0.38)
     assert json.loads(path.read_text())['version'] == 1
 
 
-def test_a_broken_profile_falls_back_to_the_default(tmp_path):
+def test_a_broken_profile_falls_back_part_by_part(tmp_path):
     path = tmp_path / 'gesture-profile.json'
-    for text in ('not json', '[]', '{"reach": [0.4, 0.4, 0.5, 0.5]}', '{"reach": "wide"}'):
+    for text in ('not json', '[]', '{"reach": [0.4, 0.4, 0.5, 0.5]}', '{"reach": "wide"}', '{"pinch": 3}'):
         path.write_text(text)
-        assert load_profile(path) == ACTIVE_AREA
+        assert load_profile(path) == Profile()
+    path.write_text('{"reach": "wide", "pinch": {"touch": 0.2, "fist": 0.4}}')
+    assert load_profile(path) == Profile(ACTIVE_AREA, 0.2, 0.4)
+    path.write_text('{"reach": [0.2, 0.2, 0.8, 0.8], "pinch": {"touch": 0.9, "fist": 0.4}}')
+    assert load_profile(path) == Profile((0.2, 0.2, 0.8, 0.8))
+    path.write_text('{"pinch": {"touch": 0.2, "fist": 0.1}}')
+    assert load_profile(path) == Profile(ACTIVE_AREA, 0.2, None), 'a fist below the pinch is ignored'
 
 
 def test_saving_where_it_cannot_write_reports_failure(tmp_path):
@@ -156,6 +242,8 @@ def test_calibration_voice_commands():
     for prompt in ('Calibrate gestures', 'Ultron, calibrate my hands please', 'Gesture calibration',
                    'Start air mouse calibration', 'recalibrate the air mouse'):
         assert gesture_command(prompt) == 'calibrate', prompt
+    for prompt in ('Calibrate pinch', 'Ultron, calibrate my pinch please', 'Pinch calibration'):
+        assert gesture_command(prompt) == 'calibrate_pinch', prompt
     for prompt in ('Cancel calibration', 'Ultron stop the gesture calibration'):
         assert gesture_command(prompt) == 'calibrate_cancel', prompt
     for prompt in ('Calibrate the oven', 'How do I calibrate gestures?', 'calibrate gestures and open chrome'):
@@ -186,6 +274,9 @@ def test_voice_reply_for_calibration_stays_quiet_when_it_starts():
         assert published[-1]['silent'] is silent and published[-1]['execution']['success'] is ok
     assert published[0]['text'] == 'Starting gesture calibration.'
     assert published[1]['text'].startswith("I couldn't start calibration")
+    inbox = IntentInbox(SimpleNamespace(), Bus({'gesture': True, 'calibrating': True}), None, lambda prompt: None)
+    asyncio.run(inbox._gesture_mode('calibrate_pinch', 'r2'))
+    assert published[-1]['silent'] is True
 
 
 # ---- the vision service -----------------------------------------------------------
@@ -215,18 +306,30 @@ def pointing(x, y, pinch=1.0):
                            landmarks=[(x, y, 0.0)] * 21)
 
 
-def test_calibrating_pauses_the_desktop_and_saves_the_new_area(tmp_path):
+def pinching(x, y, pose, pinch, pinch_2d):
+    return SimpleNamespace(pose=pose, engaged=True, near=True, pinch=pinch, pinch_2d=pinch_2d,
+                           landmarks=[(x, y, 0.0)] * 21)
+
+
+def run_steps(service, frames, holds):
+    for held in holds:
+        for _ in range(int(1.3 * FPS)):
+            if service.calibration is not None:
+                frames(held)
+
+
+PINCH_HOLDS = (pinching(0.5, 0.5, **PINCHED), pinching(0.5, 0.5, **FIST))
+
+
+def test_calibrating_pauses_the_desktop_and_saves_reach_and_pinch(tmp_path):
     service, sent, emitted, spoken, frames = service_and_bus(tmp_path)
     state = service.control('calibrate', 'ops')
     assert state['calibrating'] is True
     assert spoken[0].startswith('Gesture calibration.')
-    assert ('gesture', {'type': 'calibration', 'step': 1, 'of': 4, 'prompt': spoken[0][len('Gesture calibration. '):]}) \
+    assert ('gesture', {'type': 'calibration', 'step': 1, 'of': 6, 'prompt': spoken[0][len('Gesture calibration. '):]}) \
         in emitted
     sent.clear()
-    for corner in (TL, TR, BR, BL):
-        for _ in range(int(1.3 * FPS)):
-            if service.calibration is not None:
-                frames(pointing(*corner))
+    run_steps(service, frames, [pointing(*c) for c in (TL, TR, BR, BL)] + list(PINCH_HOLDS))
     desktop = [s for s, _ in sent if s in ('ultron.pointer', 'ultron.window', 'ultron.shortcut')]
     assert desktop == [], 'no desktop command while calibrating'
     frames(pointing(0.6, 0.6), count=3)
@@ -234,14 +337,41 @@ def test_calibrating_pauses_the_desktop_and_saves_the_new_area(tmp_path):
     assert service.state()['calibrating'] is False
     assert spoken[-1].startswith('Calibration done')
     assert service.air_mouse.area == (0.28, 0.23, 0.72, 0.67)
-    assert load_profile(tmp_path / 'gesture-profile.json') == (0.28, 0.23, 0.72, 0.67)
+    for detector in (service.air_mouse.pinch, service.stretch.dominant_pinch, service.stretch.other_pinch):
+        assert detector.touch == 0.2 and detector.ceiling == pinch_ceiling(0.4)
+    assert load_profile(tmp_path / 'gesture-profile.json') == Profile((0.28, 0.23, 0.72, 0.67), 0.2, 0.4)
     assert ('ultron.vision.state', {**service.state(), 'source': 'calibration'}) in sent
 
 
-def test_a_saved_area_is_used_from_startup(tmp_path):
+def test_calibrate_pinch_keeps_the_saved_reach(tmp_path):
     save_profile(tmp_path / 'gesture-profile.json', (0.2, 0.2, 0.8, 0.8))
+    service, _, _, spoken, frames = service_and_bus(tmp_path)
+    assert service.control('calibrate_pinch', 'voice')['calibrating'] is True
+    assert spoken[0].startswith('Pinch calibration.')
+    run_steps(service, frames, PINCH_HOLDS)
+    assert service.calibration is None and spoken[-1] == 'Pinch calibration done.'
+    assert service.air_mouse.area == (0.2, 0.2, 0.8, 0.8)
+    assert load_profile(tmp_path / 'gesture-profile.json') == Profile((0.2, 0.2, 0.8, 0.8), 0.2, 0.4)
+
+
+def test_the_pinch_learned_during_use_is_saved_when_gesture_mode_ends(tmp_path):
+    path = tmp_path / 'gesture-profile.json'
+    save_profile(path, touch=0.2, fist=0.4)
+    service, *_ = service_and_bus(tmp_path)
+    assert service.air_mouse.pinch.touch == 0.2 and service.stretch.other_pinch.touch == 0.2
+    service.control('gesture_off', 'test')
+    assert load_profile(path).touch == 0.2, 'unchanged: nothing new to save'
+    service.gesture = True
+    service.air_mouse.pinch.touch = 0.16  # as if learned from the user's pinches
+    service.control('gesture_off', 'test')
+    assert load_profile(path) == Profile(ACTIVE_AREA, 0.16, 0.4)
+
+
+def test_a_saved_profile_is_used_from_startup(tmp_path):
+    save_profile(tmp_path / 'gesture-profile.json', (0.2, 0.2, 0.8, 0.8), 0.18, 0.36)
     service, *_ = service_and_bus(tmp_path)
     assert service.air_mouse.area == (0.2, 0.2, 0.8, 0.8)
+    assert service.air_mouse.pinch.touch == 0.18 and service.air_mouse.pinch.ceiling == pinch_ceiling(0.36)
 
 
 def test_starting_releases_a_held_button(tmp_path):

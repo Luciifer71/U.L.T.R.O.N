@@ -45,6 +45,7 @@ describe('gesture HUD air mouse', () => {
     const step = { step: 2, of: 4, prompt: 'Hold your right hand still at the top right corner', done: false, ok: false, at: 9 }
     const view = hudView({ ...base, calibration: step })
     assert.equal(view.title, 'Calibration 2 of 4')
+    assert.equal(hudView({ ...base, calibration: { ...step, step: 5, of: 6 } }).title, 'Calibration 5 of 6')
     assert.equal(view.pose, step.prompt)
     assert.equal(view.stale, false)
     const done = { ...step, step: 0, done: true, ok: true, prompt: 'Calibration done.', at: 9 }
