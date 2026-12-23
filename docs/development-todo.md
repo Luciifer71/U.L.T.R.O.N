@@ -43,7 +43,8 @@ not endless inference, unlimited retries or an assistant that cannot be stopped.
 - [x] G5: holographic workspace (panels you can grab in the UI).
 - [ ] G6: custom gestures and per-user calibration; later a hologram output mode.
       - [x] Air-mouse reach calibration (four held corners, saved per user).
-      - [ ] Pinch / swipe / twist calibration, custom gestures, hologram output mode.
+      - [x] Pinch calibration (held pinch and fist; the learned pinch level is saved too).
+      - [ ] Swipe / twist calibration, custom gestures, hologram output mode.
 
 ## Adopt OpenJarvis ideas (see `openjarvis-review.md`; independent implementations)
 - [ ] Phase E: automatic long-term memory; scheduler and reminders.

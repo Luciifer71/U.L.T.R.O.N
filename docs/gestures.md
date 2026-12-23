@@ -118,24 +118,33 @@ Your right hand stays the mouse, so these are made with your **left** hand (the
   `clipboard.copy_paste`, `screen.screenshot`, `system.lock`) and only happens
   while gesture mode is on.
 
-### Fitting the air mouse to your reach (G6)
+### Fitting the air mouse to your reach and pinch (G6)
 
-By default a fixed central part of the camera picture covers the whole desktop.
-To fit it to the area **you** comfortably reach, say **"calibrate gestures"** or
-press **Calibrate** in the Ops panel:
+By default a fixed central part of the camera picture covers the whole desktop,
+and the pinch starts from an average person's reading. To fit both to **you**, say
+**"calibrate gestures"** or press **Calibrate** in the Ops panel:
 
 1. Gesture mode turns on if it was off. While calibrating, the air mouse, window
    gestures, shortcuts and workspace focus pause (a held button is released).
 2. ULTRON says, and the GESTURE MODE heading shows, each step: hold your right hand
    still for about a second at the **top-left**, **top-right**, **bottom-right** and
    **bottom-left** corners you can comfortably reach.
-3. Those four points become the new area, pulled in slightly so the screen edges
-   are easy to reach. The air mouse uses it at once, and it is saved in
+3. Then **pinch** your thumb and index finger together and hold, and then make a
+   **fist** and hold (about a second each).
+4. The four corners become the new area, pulled in slightly so the screen edges
+   are easy to reach. Your pinch reading becomes the level the pinch detector starts
+   from, and a press is never allowed as high as your fist reading, so a fist can
+   never click. Everything applies at once and is saved in
    `runtime/gesture-profile.json`, so it comes back after a restart.
 
-An area that is too small, a corner not held within 20 s, turning gesture mode
-off, or saying **"cancel calibration"** stops it and keeps the old area. Delete
-`runtime/gesture-profile.json` to go back to the default.
+Say **"calibrate pinch"** to redo only the pinch and fist steps. The pinch level
+ULTRON keeps learning while you use the air mouse is saved too, each time gesture
+mode turns off.
+
+An area that is too small, a pinch and fist that read too alike, a step not held
+within 20 s, turning gesture mode off, or saying **"cancel calibration"** stops it
+and keeps the old values. Delete `runtime/gesture-profile.json` to go back to the
+defaults.
 
 ## Holographic workspace (G5)
 

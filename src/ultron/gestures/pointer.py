@@ -83,6 +83,7 @@ class PinchDetector:
     when the thumb hides the index tip.
     """
     touch: float = 0.22
+    ceiling: float = 0.33  # highest press threshold: under the user's fist (PRESS_MAX until calibrated)
     pressed: bool = False
     total: float = 0.0  # sum and count of distances during the current pinch
     count: int = 0
@@ -99,7 +100,7 @@ class PinchDetector:
     WIDE_OPEN = 0.2  # this far above the release threshold counts as clearly open
 
     def thresholds(self):
-        press = min(self.PRESS_MAX, max(self.PRESS_MIN, self.touch + self.PRESS_MARGIN))
+        press = min(self.ceiling, max(self.PRESS_MIN, self.touch + self.PRESS_MARGIN))
         return press, press + self.RELEASE_GAP
 
     def update(self, distance, distance_2d=None):
