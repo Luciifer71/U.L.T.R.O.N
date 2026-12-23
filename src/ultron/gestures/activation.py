@@ -30,6 +30,10 @@ _CALIBRATE_PINCH = (
     r"(?:calibrate|recalibrate) (?:the |my )?pinch(?:es)?",
     r"(?:start |run |begin |do )?(?:a )?pinch calibration",
 )
+_CALIBRATE_MOTION = (
+    r"(?:calibrate|recalibrate) (?:the |my )?(?:swipes?|twists?|swipes? and twists?)",
+    r"(?:start |run |begin |do )?(?:a )?(?:swipe|twist|swipe and twist) calibration",
+)
 _CALIBRATE_CANCEL = (
     r"(?:stop|cancel|end|abort|quit) (?:the )?(?:gesture |hand |air mouse )?calibration",
 )
@@ -41,6 +45,7 @@ def gesture_command(prompt):
         return None
     text = re.sub(r"\s+", " ", prompt.strip().lower().rstrip('.!?')).strip()
     for command, patterns in (('calibrate_cancel', _CALIBRATE_CANCEL), ('calibrate_pinch', _CALIBRATE_PINCH),
+                              ('calibrate_motion', _CALIBRATE_MOTION),
                               ('calibrate', _CALIBRATE)):
         for pattern in patterns:
             if re.fullmatch(_PREFIX + pattern + r"(?: please)?(?: now)?", text):

@@ -6,11 +6,13 @@ from types import SimpleNamespace
 from ultron.gestures.calibration import (
     CORNERS,
     MARGIN,
+    MOTION_STEPS,
     PINCH_STEPS,
     STEP_TIMEOUT_SEC,
     GestureCalibration,
     Profile,
     load_profile,
+    measured_motion,
     measured_pinch,
     pinch_ceiling,
     reach_area,
@@ -408,3 +410,185 @@ def test_without_the_air_mouse_there_is_nothing_to_calibrate(tmp_path):
     service, *_ = service_and_bus(tmp_path)
     service.air_mouse = None
     assert service.control('calibrate', 'ops')['calibrating'] is False
+
+
+# ---- swipe and twist (left hand) --------------------------------------------------
+
+def left(pose, centre=(0.3, 0.5), angle=0.0):
+    """A left hand as the G4 shortcut tests build it, turned ``angle`` degrees in the picture."""
+    import math
+
+    from gesture_fixtures import synthetic_hand
+    shape = {'open_palm': {}, 'pinch': {'extended': ('index',), 'pinch': True}, 'fist': {'extended': ()}}[pose]
+    points = synthetic_hand(centre=centre, **shape)
+    a, (cx, cy) = math.radians(angle), centre
+    points = [[cx + ((x - cx) * 16 / 9 * math.cos(a) - (y - cy) * math.sin(a)) * 9 / 16,
+               cy + (x - cx) * 16 / 9 * math.sin(a) + (y - cy) * math.cos(a), z] for x, y, z in points]
+    return SimpleNamespace(pose=pose, landmarks=points, engaged=True, near=True, pinch=1.0, pinch_2d=1.0)
+
+
+class Motion(Run):
+    def __init__(self):
+        super().__init__(MOTION_STEPS)
+
+    def left(self, make, count):
+        for i in range(count):
+            self.now += 1 / FPS
+            events, speech = self.cal.update(None, self.now, make(i))
+            self.events += events
+            self.speech += speech
+        return self
+
+    def swipe(self, direction, step=0.05, frames=6, pose='open_palm', dy=0.0):
+        start = 0.5 - direction * step * frames / 2
+        self.left(lambda i: left(pose, (start, 0.5)), 3)
+        self.left(lambda i: left(pose, (start + direction * step * (i + 1), 0.5 + dy * (i + 1))), frames)
+        end = start + direction * step * frames
+        return self.left(lambda i: left(pose, (end, 0.5 + dy * frames)), 12)
+
+    def twist(self, angle, seconds=1.2):
+        return self.left(lambda i: left('pinch', angle=angle), int(seconds * FPS))
+
+
+def test_swipes_and_a_comfortable_turn_set_the_swipe_distance_and_twist_step():
+    run = Motion()
+    assert run.events[0]['of'] == 4 and run.speech[0].startswith('Swipe and twist calibration.')
+    run.swipe(1).swipe(1)
+    assert run.cal.step == 1 and 'left' in run.speech[-1]
+    run.swipe(-1).swipe(-1)
+    assert run.cal.step == 2 and 'Pinch with your left hand' in run.speech[-1]
+    run.twist(-30).twist(30)
+    assert [e['step'] for e in run.events] == [1, 2, 3, 4, 0]
+    assert not run.cal.active and run.events[-1]['ok']
+    swipe, twist = run.cal.motion
+    assert abs(swipe - 0.6 * 0.3) < 0.02, 'a swipe needs 60% of yours'
+    assert abs(twist - 6.0) < 0.3, 'a 60 degree turn is ten steps'
+    assert run.cal.area is None and run.cal.pinch is None
+    assert run.speech[-1] == 'Swipe and twist calibration done.'
+
+
+def test_slow_vertical_closed_or_wrong_way_swipes_do_not_count():
+    run = Motion()
+    run.left(lambda i: left('open_palm', (0.2 + 0.004 * i, 0.5)), 90)  # slow
+    run.swipe(1, step=0.0, dy=0.05)  # quick, but up and down
+    run.swipe(1, pose='fist')
+    run.swipe(-1)  # the wrong way for this step
+    assert run.cal.swipes == [] and run.cal.step == 0
+
+
+def test_the_twist_needs_a_steady_pinch_and_a_real_turn():
+    run = Motion().swipe(1).swipe(1).swipe(-1).swipe(-1)
+    assert run.cal.step == 2
+    run.left(lambda i: left('open_palm', angle=-30), 60)
+    run.left(lambda i: left('pinch', angle=-30 + (10 if i % 2 else -10)), 60)
+    assert run.cal.step == 2, 'an open hand or a shaking pinch is not held'
+    run.twist(-30, seconds=4)
+    assert run.cal.step == 3 and run.cal.active, 'one long hold does not fill both turns'
+    run.twist(0)
+    assert run.cal.active, '30 degrees is too small a turn'
+    run.twist(40)
+    assert not run.cal.active and abs(run.cal.motion[1] - 7.0) < 0.3, 'a 70 degree turn: 7 degrees a step'
+
+
+def test_a_turn_across_the_half_circle_is_measured_correctly():
+    run = Motion().swipe(1).swipe(1).swipe(-1).swipe(-1)
+    run.twist(160).twist(220)  # 220 reads as -140 degrees
+    assert abs(run.cal.motion[1] - 6.0) < 0.3
+
+
+def test_motion_values_rules():
+    assert measured_motion([0.3, 0.3], -30, 30) == (0.18, 6.0)
+    assert measured_motion([0.05], -30, 30)[0] == 0.10, 'never below 0.10'
+    assert measured_motion([0.9], -30, 30)[0] == 0.35, 'never above 0.35'
+    assert measured_motion([0.3], -100, 200)[1] == 30.0
+    assert measured_motion([0.3], 0, 30) is None
+    assert measured_motion([], -30, 30) is None
+
+
+def test_the_shortcut_gestures_use_the_calibrated_values():
+    from ultron.gestures.calibration import apply_motion
+    from ultron.gestures.motions import ShortcutGestures
+
+    def media(gestures, distance):
+        now, commands = 0.0, []
+        for i in range(12):
+            now += 1 / FPS
+            x = 0.4 + min(i, 6) * distance / 6
+            commands += gestures.update(left('open_palm', (x, 0.5)), None, now)[0]
+        return [c['key'] for c in commands if c['op'] == 'media']
+
+    def volume(gestures, turn):
+        now, steps = 0.0, 0
+        for i in range(12):
+            now += 1 / FPS
+            steps += sum(c['steps'] for c in gestures.update(left('pinch', angle=turn * min(i, 8) / 8), None, now)[0])
+        return steps
+
+    enabled = frozenset({'media.next', 'media.previous', 'volume.adjust'})
+    assert media(ShortcutGestures(enabled=enabled), 0.15) == [], 'too short for the default'
+    assert volume(ShortcutGestures(enabled=enabled), 25) == 2
+    calibrated = ShortcutGestures(enabled=enabled)
+    apply_motion(calibrated, 0.12, 20.0)
+    assert media(calibrated, 0.15) == ['next']
+    assert volume(ShortcutGestures(enabled=enabled, twist_step=20.0), 25) == 1
+
+
+def test_the_profile_keeps_swipe_and_twist_beside_the_rest(tmp_path):
+    path = tmp_path / 'gesture-profile.json'
+    save_profile(path, (0.2, 0.2, 0.8, 0.8), 0.2, 0.4)
+    assert save_profile(path, swipe=0.15, twist=8.0)
+    assert load_profile(path) == Profile((0.2, 0.2, 0.8, 0.8), 0.2, 0.4, 0.15, 8.0)
+    path.write_text('{"motion": {"swipe": 0.9, "twist": 8.0}}')
+    assert load_profile(path) == Profile(twist=8.0)
+    path.write_text('{"motion": "fast"}')
+    assert load_profile(path) == Profile()
+
+
+def run_motion_calibration(service, clock):
+    feeds = []
+    for direction in (1, 1, -1, -1):
+        start = 0.5 - direction * 0.15
+        feeds += [left('open_palm', (start, 0.5))] * 3
+        feeds += [left('open_palm', (start + direction * 0.05 * (i + 1), 0.5)) for i in range(6)]
+        feeds += [left('open_palm', (start + direction * 0.3, 0.5))] * 12
+    feeds += [left('pinch', angle=-30)] * 36 + [left('pinch', angle=30)] * 36
+    for other in feeds:
+        if service.calibration is None:
+            break
+        clock[0] += 1 / FPS
+        service.tracker.hands = {'Left': other}
+        service._hand_actions(clock[0])
+
+
+def test_the_vision_service_calibrates_swipe_and_twist_and_keeps_the_rest(tmp_path):
+    path = tmp_path / 'gesture-profile.json'
+    save_profile(path, (0.2, 0.2, 0.8, 0.8), 0.2, 0.4)
+    service, sent, _, spoken, _ = service_and_bus(tmp_path)
+    assert service.shortcuts is not None
+    clock = [0.0]
+    service.clock = lambda: clock[0]
+    assert service.control('calibrate_motion', 'voice')['calibrating'] is True
+    assert spoken[0].startswith('Swipe and twist calibration.')
+    sent.clear()
+    run_motion_calibration(service, clock)
+    assert service.calibration is None and spoken[-1] == 'Swipe and twist calibration done.'
+    assert [s for s, _ in sent if s == 'ultron.shortcut'] == [], 'no shortcut fires while calibrating'
+    swipe, twist = service.shortcuts.swipe_distance, service.shortcuts.twist_step
+    assert abs(swipe - 0.18) < 0.02 and abs(twist - 6.0) < 0.3
+    assert load_profile(path) == Profile((0.2, 0.2, 0.8, 0.8), 0.2, 0.4, swipe, twist)
+    again, *_ = service_and_bus(tmp_path)
+    assert (again.shortcuts.swipe_distance, again.shortcuts.twist_step) == (swipe, twist), 'used from startup'
+
+
+def test_without_shortcut_gestures_there_is_no_swipe_calibration(tmp_path):
+    service, *_ = service_and_bus(tmp_path)
+    service.shortcuts = None
+    assert service.control('calibrate_motion', 'ops')['calibrating'] is False
+
+
+def test_swipe_and_twist_voice_commands():
+    from ultron.gestures.activation import gesture_command
+    for prompt in ('Calibrate swipe and twist', 'Ultron, calibrate my swipes please', 'calibrate the twist',
+                   'Swipe calibration', 'start swipe and twist calibration'):
+        assert gesture_command(prompt) == 'calibrate_motion', prompt
+    assert gesture_command('How do I calibrate swipes?') is None

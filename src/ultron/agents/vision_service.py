@@ -35,7 +35,15 @@ from ultron.gestures.pointer import POINTER_SUBJECT, AirMouse, enabled_actions
 from ultron.gestures.windows import WINDOW_SUBJECT, StretchDetector, ThrowDetector
 from ultron.gestures.motions import SHORTCUT_SUBJECT, ShortcutGestures
 from ultron.gestures.workspace import WorkspaceFocus
-from ultron.gestures.calibration import PINCH_STEPS, GestureCalibration, apply_pinch, load_profile, save_profile
+from ultron.gestures.calibration import (
+    MOTION_STEPS,
+    PINCH_STEPS,
+    GestureCalibration,
+    apply_motion,
+    apply_pinch,
+    load_profile,
+    save_profile,
+)
 from ultron.gestures.tracker import GestureTracker
 
 # Most laptop webcams have a 16:9 sensor. Asking for 4:3 (640x480) makes the
@@ -48,8 +56,8 @@ GESTURE_RATE_HZ = 30.0
 PRESENCE_RATE_HZ = 10.0
 HAND_MODEL = 'hand_landmarker.task'
 COMMANDS = frozenset({'gesture_on', 'gesture_off', 'gesture_toggle', 'status',
-                      'calibrate', 'calibrate_pinch', 'calibrate_cancel'})
-CALIBRATE_COMMANDS = frozenset({'calibrate', 'calibrate_pinch'})
+                      'calibrate', 'calibrate_pinch', 'calibrate_motion', 'calibrate_cancel'})
+CALIBRATE_STEPS = {'calibrate': None, 'calibrate_pinch': PINCH_STEPS, 'calibrate_motion': MOTION_STEPS}
 SHORTCUT_ACTIONS = frozenset({'clipboard.copy_paste', 'media.previous', 'media.next', 'media.play_pause',
                               'volume.adjust', 'screen.screenshot', 'system.lock', 'system.stop'})
 SPOKEN_SOURCES = frozenset({'clap', 'gesture', 'idle'})  # voice and panel requests answer for themselves
@@ -158,6 +166,8 @@ class VisionService:
             profile = load_profile(profile_path)
             self.air_mouse.area = profile.reach
             self._apply_pinch(profile.touch, profile.fist)
+            if self.shortcuts is not None:
+                apply_motion(self.shortcuts, profile.swipe, profile.twist)
             self.saved_touch = self.air_mouse.pinch.touch
         self.wake = asyncio.Event()
 
@@ -177,11 +187,12 @@ class VisionService:
                 self.calibration = None
                 self._announce('calibration')
             return self.state()
-        if command in CALIBRATE_COMMANDS and (self.air_mouse is None or self.calibration is not None):
+        if command in CALIBRATE_STEPS and (self.air_mouse is None or self.calibration is not None
+                                           or (command == 'calibrate_motion' and self.shortcuts is None)):
             return self.state()  # nothing to calibrate, or already calibrating
         wanted = {'gesture_on': True, 'gesture_off': False,
-                  'gesture_toggle': not self.gesture, 'calibrate': True,
-                  'calibrate_pinch': True}.get(command, self.gesture)
+                  'gesture_toggle': not self.gesture,
+                  **dict.fromkeys(CALIBRATE_STEPS, True)}.get(command, self.gesture)
         if wanted != self.gesture:
             self.gesture = wanted
             self.error = None
@@ -194,8 +205,8 @@ class VisionService:
             logger.info('[VISION] Gesture mode %s (%s).', 'ON' if wanted else 'OFF', source)
             self._announce(source)
             self.wake.set()
-        if command in CALIBRATE_COMMANDS and self.gesture:
-            self._start_calibration(PINCH_STEPS if command == 'calibrate_pinch' else None)
+        if command in CALIBRATE_STEPS and self.gesture:
+            self._start_calibration(CALIBRATE_STEPS[command])
         return self.state()
 
     def _pinch_detectors(self):
@@ -234,19 +245,24 @@ class VisionService:
             if self.speak:
                 self.speak(text)
 
-    def _calibration_step(self, dominant, now):
-        events, speech = self.calibration.update(dominant, now)
+    def _calibration_step(self, dominant, other, now):
+        events, speech = self.calibration.update(dominant, now, other, self.aspect or 16 / 9)
         if not self.calibration.active:
-            area, pinch = self.calibration.area, self.calibration.pinch
+            area, pinch, motion = self.calibration.area, self.calibration.pinch, self.calibration.motion
             self.calibration = None
-            if pinch is not None:  # set only when the whole calibration succeeded
+            if area or pinch or motion:  # set only when the whole calibration succeeded
                 if area is not None:
                     self.air_mouse.area = area
-                self._apply_pinch(*pinch)
-                self.saved_touch = pinch[0]
-                if self.profile_path is not None and not save_profile(self.profile_path, area, *pinch):
+                if pinch is not None:
+                    self._apply_pinch(*pinch)
+                    self.saved_touch = pinch[0]
+                if motion is not None:
+                    apply_motion(self.shortcuts, *motion)
+                (touch, fist), (swipe, twist) = pinch or (None, None), motion or (None, None)
+                if self.profile_path is not None and \
+                        not save_profile(self.profile_path, area, touch, fist, swipe, twist):
                     speech = speech + ["I couldn't save it, so it lasts until ULTRON restarts."]
-                logger.info('[VISION] Calibrated: reach %s, pinch touch %.3f, fist %.3f', area, *pinch)
+                logger.info('[VISION] Calibrated: reach %s, pinch %s, swipe and twist %s', area, pinch, motion)
             self._announce('calibration')
         self._calibration_output(events, speech)
 
@@ -255,7 +271,7 @@ class VisionService:
         dominant, other = self.tracker.hands.get(self.dominant), self.tracker.hands.get(self.other)
         events = []
         if self.calibration is not None:
-            self._calibration_step(dominant, now)
+            self._calibration_step(dominant, other, now)
             return events  # calibrating: no desktop actions
         if self.workspace is not None:
             events = self.workspace.update(dominant, other, now)

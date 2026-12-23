@@ -132,7 +132,7 @@ class IntentInbox:
                 {'command': command, 'source': 'voice'}).encode(), timeout=1.5)
             state = json.loads(reply.data.decode())
             silent = False
-            if command in ('calibrate', 'calibrate_pinch'):
+            if command in ('calibrate', 'calibrate_pinch', 'calibrate_motion'):
                 # The vision service speaks each calibration step itself.
                 ok = bool(state.get('calibrating'))
                 silent = ok
