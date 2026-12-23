@@ -90,6 +90,8 @@ def _l_shape(seen):
 @dataclass
 class ShortcutGestures:
     enabled: frozenset = frozenset()  # gesture-config actions that are switched on
+    swipe_distance: float = SWIPE_MIN_DISTANCE  # per user after calibration (G6)
+    twist_step: float = TWIST_STEP_DEG  # per user after calibration (G6)
     trail: deque = field(default_factory=lambda: deque(maxlen=30))  # (time, x, y) of the open palm
     last_swipe: float = -math.inf
     palm_episode: dict = None  # one open-palm stretch: {'anchor', 'since', 'used'}
@@ -199,7 +201,7 @@ class ShortcutGestures:
         if len(recent) < 3:
             return None
         dx, dy = recent[-1][1] - recent[0][1], recent[-1][2] - recent[0][2]
-        if abs(dx) < SWIPE_MIN_DISTANCE or abs(dy) > SWIPE_MAX_SLOPE * abs(dx):
+        if abs(dx) < self.swipe_distance or abs(dy) > SWIPE_MAX_SLOPE * abs(dx):
             return None
         self.last_swipe = now
         self.trail.clear()
@@ -215,10 +217,10 @@ class ShortcutGestures:
             self.twist_angle = angle
             return
         turned = (angle - self.twist_angle + 180) % 360 - 180
-        steps = int(turned / TWIST_STEP_DEG)
+        steps = int(turned / self.twist_step)
         if steps:
             steps = max(-TWIST_MAX_STEPS, min(TWIST_MAX_STEPS, steps))
-            self.twist_angle += steps * TWIST_STEP_DEG
+            self.twist_angle += steps * self.twist_step
             # Clockwise as you see it in the mirrored picture: volume up.
             self._emit(out, 'volume.adjust', {'op': 'volume', 'steps': steps}, 'twist')
 

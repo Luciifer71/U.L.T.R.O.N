@@ -137,11 +137,18 @@ and the pinch starts from an average person's reading. To fit both to **you**, s
    never click. Everything applies at once and is saved in
    `runtime/gesture-profile.json`, so it comes back after a restart.
 
+Say **"calibrate swipe and twist"** to fit the left-hand shortcuts to you (four
+steps): swipe your open left hand to the right twice, then to the left twice; then
+pinch with the left hand and hold your wrist turned as far left, then as far right,
+as is comfortable. Afterwards a swipe needs 60% of your usual swipe, and one
+comfortable full turn changes the volume by 20% (ten steps). These are saved in the
+same profile file.
+
 Say **"calibrate pinch"** to redo only the pinch and fist steps. The pinch level
 ULTRON keeps learning while you use the air mouse is saved too, each time gesture
 mode turns off.
 
-An area that is too small, a pinch and fist that read too alike, a step not held
+An area that is too small, a pinch and fist that read too alike, a step not done
 within 20 s, turning gesture mode off, or saying **"cancel calibration"** stops it
 and keeps the old values. Delete `runtime/gesture-profile.json` to go back to the
 defaults.
