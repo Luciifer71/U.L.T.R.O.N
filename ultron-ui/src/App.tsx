@@ -178,15 +178,21 @@ import EntityCanvas from './EntityCanvas'
 import SceneBoundary from './SceneBoundary'
 import OpsPanel from './ops/OpsPanel'
 import GestureHud from './ops/GestureHud'
+import { useHologram } from './entity/useHologram'
 
 export default function App() {
+  // Hologram mode (H or ?hologram=1) keeps the panels running but out of sight:
+  // any light around the four views would show up in the pyramid's glass.
+  const hologram = useHologram(true)
   return (
     <>
       <SceneBoundary>
         <EntityCanvas />
       </SceneBoundary>
-      <GestureHud />
-      <OpsPanel />
+      <div style={{ display: hologram ? 'none' : 'contents' }}>
+        <GestureHud />
+        <OpsPanel />
+      </div>
     </>
   )
 }

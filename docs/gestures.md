@@ -273,7 +273,18 @@ left and a 4K monitor on the right.
   grabbing, throwing, zooming, swiping and clicking large targets, not for pixel-exact
   pointing.
 
-## Future: holographic display
+## Hologram output mode (Pepper's-ghost pyramid)
 
-The UI already renders glowing visuals on black, which is what Pepper's-ghost
-pyramids and projectors need. A hologram output mode (four mirrored views) is planned.
+The UI can show the entity four times, for a clear pyramid laid tip-down on the
+middle of the screen. Open the UI with `?hologram=1` (for example
+`http://localhost:5173/?hologram=1`) or press **H** to switch it on and off.
+
+- The four views sit in a cross around a black centre square, where the pyramid's
+  tip goes. Each view is a third of the screen's shorter side, has its top facing
+  outward, and is mirrored, because the glass mirrors it back.
+- Everything else is pure black: the Ops panel, the gesture heading and the mouse
+  pointer are hidden (they keep working; press **H** to bring them back). H is
+  ignored while typing in a text box.
+- The entity is rendered once and copied, so this costs almost nothing extra.
+- Make or buy a pyramid whose bottom opening matches the black centre square, and
+  dim the room.
