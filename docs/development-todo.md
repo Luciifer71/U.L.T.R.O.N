@@ -45,7 +45,8 @@ not endless inference, unlimited retries or an assistant that cannot be stopped.
       - [x] Air-mouse reach calibration (four held corners, saved per user).
       - [x] Pinch calibration (held pinch and fist; the learned pinch level is saved too).
       - [x] Swipe and twist calibration (left hand; saved per user).
-      - [ ] Custom gestures, hologram output mode.
+      - [x] Hologram output mode (four mirrored views for a pyramid; ?hologram=1 or H).
+      - [ ] Custom gestures.
 
 ## Adopt OpenJarvis ideas (see `openjarvis-review.md`; independent implementations)
 - [ ] Phase E: automatic long-term memory; scheduler and reminders.
