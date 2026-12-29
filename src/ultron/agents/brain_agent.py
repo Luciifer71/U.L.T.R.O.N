@@ -64,6 +64,7 @@ from ultron.control.capability_broker import CapabilityBroker
 from ultron.control.reply_delivery import IntentInbox
 from ultron.control.read_requests import read_request_kinds, read_request_reply
 from ultron.control.local_facts import clock_reply, disk_reply, capabilities_reply
+from ultron.control.vault import VaultError, answer_messages, notes_topic, search as search_notes, vault_root
 from ultron.control.google_updates import GoogleUpdates, route_request as google_request_kind
 from ultron.control.request_planning import explicit_launch_plan, explicit_resource_plan, PlanClarification, validate_application_targets
 from ultron.resources.config import create_service as create_resource_service
@@ -1611,6 +1612,9 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         prompt: str,
         task_id: str,
     ) -> tuple[str, list]:
+        topic, vault = notes_topic(prompt), vault_root()
+        if topic and vault:
+            return await self._answer_from_notes(prompt, topic, vault, task_id), []
         spotify_command = spotify_request(prompt, connected=spotify_configured())
         if spotify_command:
             self._file_selection = None
@@ -1695,6 +1699,33 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
             return reply, actions
         finally:
             self.history = previous
+
+    async def _answer_from_notes(self, prompt, topic, vault, task_id) -> str:
+        """Answer from the user's notes. The model gets no tools, and the note text
+        stays out of the history, so nothing written in a note can start an action."""
+        self._mark_tier('local_answer', 'notes')
+        await self._publish_visual("thinking", task_id=task_id)
+        try:
+            excerpts = await asyncio.to_thread(search_notes, vault, topic)
+        except VaultError as exc:
+            return str(exc)
+        if not excerpts:
+            return f"I found nothing about {topic} in your notes."
+        self._mark_tier('model_plan', 'notes')
+        try:
+            response = await self._model_chat(
+                diagnostic_task_id=task_id, diagnostic_phase="notes",
+                model=MODEL_NAME, messages=answer_messages(prompt, excerpts),
+                options={"num_predict": 160, "temperature": 0.2},
+            )
+            message = response.get("message", {}) if isinstance(response, dict) else response.message
+            text = message.get("content") if isinstance(message, dict) else message.content
+        except Exception as exc:
+            print(f"[NOTES ERROR]: {type(exc).__name__}: {exc!r}")
+            text = None
+        # Still useful when the model is down: say where to look.
+        titles = ", ".join(dict.fromkeys(title for title, _ in excerpts))
+        return (text or "").strip() or f"I couldn't summarise them, but these notes mention it: {titles}."
 
     async def _process_intent(self, prompt: str, task_id: str) -> tuple[str, list]:
         self.current_task_id = task_id
