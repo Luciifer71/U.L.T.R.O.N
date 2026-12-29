@@ -2,12 +2,55 @@
 import asyncio
 from collections import deque
 import json
+import re
 import time
 
 from ultron.control.earthquakes import Earthquakes, quake_request
+from ultron.control.intent_guard import contains_execution_claim
 from ultron.control.read_requests import read_request_kinds, read_request_reply
 from ultron.control.vault import VaultError, add_note, note_to_add, vault_root
 from ultron.gestures.activation import CONTROL_SUBJECT as VISION_CONTROL, gesture_command
+
+
+# The first sentence of a reply, sent while the model is still writing the rest.
+# Only the action daemon listens here; everyone else gets the complete reply.
+VOICE_PART_SUBJECT = 'ultron.voice.part'
+MIN_FIRST_SENTENCE = 20  # characters; shorter openings are not worth a separate download
+_SENTENCE_END = re.compile(r'[.!?]["\')]?(?=\s)')
+_NOT_AN_END = re.compile(r'(?:\b(?:mr|mrs|ms|dr|st|vs|etc|no|e\.g|i\.e|[a-z])|\d)\.$', re.I)
+
+
+def first_sentence(text):
+    """The first complete sentence of a reply still being written, or None."""
+    text = text.lstrip()
+    for match in _SENTENCE_END.finditer(text):
+        sentence = text[:match.end()]
+        if len(sentence) >= MIN_FIRST_SENTENCE and not _NOT_AN_END.search(sentence):
+            return sentence
+    return None
+
+
+class EarlySpeech:
+    """Sends the first sentence of one reply to be spoken, at most once."""
+    def __init__(self, send, stopped):
+        self.send, self.stopped = send, stopped
+        self.spoken = None
+
+    async def on_text(self, text):
+        if self.spoken or '<tool_call>' in text or self.stopped():
+            return
+        sentence = first_sentence(text)
+        # A sentence that says something was done waits for the brain's checks.
+        if sentence and not contains_execution_claim(sentence):
+            self.spoken = sentence
+            await self.send(sentence)
+
+    def rest(self, reply):
+        """What is still to be said: all of it if the final reply turned out different."""
+        reply = reply.lstrip()
+        if self.spoken and reply.startswith(self.spoken):
+            return reply[len(self.spoken):].strip()
+        return reply
 
 
 class SpeechQueue:
@@ -21,7 +64,8 @@ class SpeechQueue:
         self.active_key = None
         self.recent = {}
 
-    def submit(self, text, key=None, ttl=None):
+    def submit(self, text, key=None, ttl=None, rest=None):
+        """``rest`` is a future with the remainder of a reply that is still being written."""
         if not text:
             return False
         now = self.clock()
@@ -32,7 +76,7 @@ class SpeechQueue:
             self.pending = deque(item for item in self.pending if item[1] != key)
         if len(self.pending) >= self.limit:
             self.pending.popleft()  # Speech only; never physical actions.
-        self.pending.append((text, key, now + ttl if ttl else None))
+        self.pending.append((text, key, now + ttl if ttl else None, rest))
         self.ready.set()
         return True
 
@@ -51,11 +95,11 @@ class SpeechQueue:
             while True:
                 await self.ready.wait()
                 while self.pending:
-                    text, key, deadline = self.pending.popleft()
+                    text, key, deadline, rest = self.pending.popleft()
                     if deadline is not None and self.clock() > deadline:
                         continue
                     self.active_key = key
-                    self.active = asyncio.create_task(self.speak(text))
+                    self.active = asyncio.create_task(self.speak(text, rest) if rest else self.speak(text))
                     try:
                         await self.active
                     except asyncio.CancelledError:

@@ -181,7 +181,24 @@ class OllamaRuntime:
             if activity is not None:
                 activity.end()
 
-    async def _chat(self, *, diagnostic_task_id=None, diagnostic_phase="chat", **kwargs):
+    async def _stream(self, on_text, kwargs):
+        """One streamed request, returned like a complete one. ``on_text`` is awaited
+        with all the text so far each time more arrives."""
+        content, tool_calls, response = "", [], {}
+        async for chunk in await self.client.chat(**kwargs, stream=True):
+            response = chunk if isinstance(chunk, dict) else dict(chunk)
+            message = response.get("message") or {}
+            get = message.get if isinstance(message, dict) else lambda name: getattr(message, name, None)
+            tool_calls.extend(get("tool_calls") or [])
+            if get("content"):
+                content += get("content")
+                await on_text(content)
+        if not response.get("done"):
+            raise RuntimeError("Ollama ended the reply early")
+        # The last chunk carries the timing numbers.
+        return {**response, "message": {"role": "assistant", "content": content, "tool_calls": tool_calls}}
+
+    async def _chat(self, *, diagnostic_task_id=None, diagnostic_phase="chat", on_text=None, **kwargs):
         # A configured trial profile applies to every brain request, including
         # retries and follow-up summaries. Never mutate a caller's options.
         kwargs = dict(kwargs)
@@ -224,7 +241,7 @@ class OllamaRuntime:
             started = time.perf_counter()
             try:
                 response = await asyncio.wait_for(
-                    self.client.chat(**kwargs),
+                    self._stream(on_text, kwargs) if on_text else self.client.chat(**kwargs),
                     timeout=self.config.request_timeout_sec,
                 )
                 report("ok", attempt, started, response)
