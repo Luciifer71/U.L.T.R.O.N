@@ -1700,6 +1700,34 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         finally:
             self.history = previous
 
+    async def _word_tool_results(self, task_id) -> str:
+        """Word the reply from the tool results already in the history.
+
+        Sending the same tools as the planning call lets Ollama reuse that prompt,
+        for this call and for the next request. Only the text is used: a tool call
+        in the answer is never executed. Without room for the tools, or without an
+        answer, the results are worded without them.
+        """
+        config = getattr(self.ollama, "config", None)
+        size = len(json.dumps([self.history, TOOLS], ensure_ascii=False, default=str).encode())
+        # About four bytes per token; 160 more are reserved for the answer.
+        fits = size / 4 + 160 <= (getattr(config, "num_ctx", None) or 4096)
+        for extra in ([{"tools": TOOLS}, {}] if fits else [{}]):
+            response = await self._model_chat(
+                diagnostic_task_id=task_id, diagnostic_phase="followup",
+                model=MODEL_NAME, messages=self.history,
+                options={"num_predict": 160, "temperature": 0.2}, **extra,
+            )
+            message = response.get("message", {}) if isinstance(response, dict) else response.message
+            get = message.get if isinstance(message, dict) else lambda name: getattr(message, name, None)
+            text = get("content") or ""
+            if extra and (get("tool_calls") or "<tool_call>" in text):
+                continue  # It wants another tool instead of answering.
+            text = re.sub(r"<tool_call>.*?(?:</tool_call>|$)", "", text, flags=re.DOTALL).strip()
+            if text:
+                return text
+        return ""
+
     async def _answer_from_notes(self, prompt, topic, vault, task_id) -> str:
         """Answer from the user's notes. The model gets no tools, and the note text
         stays out of the history, so nothing written in a note can start an action."""
@@ -2783,38 +2811,7 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
             final_text = telemetry_reply
         elif not pending_actions:
             try:
-                final_response = await self._model_chat(
-                    diagnostic_task_id=task_id, diagnostic_phase="followup",
-                    model=MODEL_NAME,
-                    messages=self.history,
-                    options={
-                        "num_predict": 160,
-                        "temperature": 0.2,
-                    },
-                )
-
-                if hasattr(
-                    final_response,
-                    "message",
-                ):
-                    final_text = (
-                        getattr(
-                            final_response.message,
-                            "content",
-                            "",
-                        )
-                        or ""
-                    )
-                else:
-                    final_text = (
-                        final_response.get(
-                            "message",
-                            {},
-                        ).get(
-                            "content",
-                            "",
-                        )
-                    )
+                final_text = await self._word_tool_results(task_id)
 
             except Exception as e:
                 print(

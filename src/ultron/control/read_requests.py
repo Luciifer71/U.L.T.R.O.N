@@ -3,7 +3,7 @@ import re
 
 from ultron.control.google_routing import route_request
 from ultron.control.intent_guard import local_information_kind
-from ultron.control.local_facts import capabilities_reply
+from ultron.control.local_facts import capabilities_reply, clock_reply, disk_reply
 from ultron.control.system_info import collect_telemetry, format_telemetry, format_uptime
 
 
@@ -24,11 +24,11 @@ def read_request_kinds(prompt):
     kinds = []
     for part in parts:
         kind = local_information_kind(part)
-        if kind not in {'telemetry', 'uptime', 'capabilities'}:
+        if kind not in {'telemetry', 'uptime', 'capabilities', 'clock', 'date', 'disk'}:
             kind = route_request(part)
             if kind:
                 kind = 'google-' + kind
-        if not kind or kind in {'clock', 'date', 'disk', 'health', 'stack'}:
+        if not kind or kind in {'health', 'stack'}:
             return None
         if kind not in kinds:
             kinds.append(kind)
@@ -44,6 +44,10 @@ def read_request_reply(kinds, google):
                 reply = google.spoken_reply(kind.removeprefix('google-'))
             elif kind == 'capabilities':
                 reply = capabilities_reply()
+            elif kind in {'clock', 'date'}:
+                reply = clock_reply(kind)
+            elif kind == 'disk':
+                reply = disk_reply()
             elif kind == 'greeting':
                 reply = "I'm listening. What would you like me to do?"
             else:
