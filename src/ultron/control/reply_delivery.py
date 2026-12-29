@@ -128,7 +128,8 @@ class IntentInbox:
                           'Google email and calendar updates need setup. The full capability list is in the terminal.')
             payload = {'text': reply, 'speech': '' if stop else speech,
                        'silent': stop, 'requestId': data.get('requestId'),
-                       'statusKey': 'google-' + kind if kind else None,
+                       # A repeated key is not spoken again for ten seconds; always repeat the time.
+                       'statusKey': 'google-' + kind if kind and not (reads and {'clock', 'date', 'disk'} & set(reads)) else None,
                        'speechTtl': 20, 'execution': {'success': True, 'error': None}}
             await self.nc.publish('ultron.voice', json.dumps(payload).encode())
             print(f'[FAST REPLY] kind={kind or "speech-control"} handler_seconds={time.perf_counter() - started:.3f} ' + reply, flush=True)

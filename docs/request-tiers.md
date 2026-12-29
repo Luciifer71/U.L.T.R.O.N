@@ -33,6 +33,10 @@ The brain prints one line per request, after the reply is sent:
 - `total_seconds`: from receiving the request to sending the reply. Action time is included.
 - `outcome`: `ok`, `failed`, `cancelled` or `error`.
 
+Requests answered before the queue (time, date, disk space, system stats, email and calendar
+updates, notes added, earthquakes, gesture commands) print a `[FAST REPLY]` line instead and are
+not in the report.
+
 The line holds labels and numbers only, never the request's words. Route names are
 fixed words in the code; a test enforces this.
 
@@ -52,3 +56,15 @@ does not distort the result.
 
 Read `model_plan`'s share and its routes first: those are the requests a new rule or a
 lighter tier could take over.
+
+## Why the second call keeps the tools
+
+Ollama reuses its work on a prompt when the next one starts the same way, and the tool list
+sits near the start. Counted with Qwen3's tokenizer and 20 saved facts, the question after a
+two-call request made the model read about 2,000 tokens again when the `followup` call left
+the tools out. So `followup` sends the same tools whenever they fit in the context. A tool call
+in that reply is never executed; the results are then worded again without tools. For the same
+reason, do not send a different tool list per request.
+
+To see the effect, compare `prompt_eval_seconds` in the `[OLLAMA TIMING]` lines of
+`runtime/logs/brain_agent.log`.
