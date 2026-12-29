@@ -6,6 +6,7 @@ import time
 
 from ultron.control.earthquakes import Earthquakes, quake_request
 from ultron.control.read_requests import read_request_kinds, read_request_reply
+from ultron.control.vault import VaultError, add_note, note_to_add, vault_root
 from ultron.gestures.activation import CONTROL_SUBJECT as VISION_CONTROL, gesture_command
 
 
@@ -101,6 +102,11 @@ class IntentInbox:
             self.lookups.add(lookup)
             lookup.add_done_callback(self.lookups.discard)
             return
+        note, vault = note_to_add(prompt), vault_root()
+        if note and vault:  # Without a vault, the brain handles it as before.
+            await self._add_note(vault, note, data.get('requestId'))
+            print(f'[FAST REPLY] kind=note handler_seconds={time.perf_counter() - started:.3f}', flush=True)
+            return
         stop = prompt.lower().strip(' .!?') in {'stop speaking', 'cancel speech', 'be quiet'}
         reads = read_request_kinds(prompt) if not stop else None
         kind = '+'.join(reads) if reads else self.classify(prompt)
@@ -141,6 +147,15 @@ class IntentInbox:
             'text': reply, 'speech': reply, 'requestId': request_id, 'speechTtl': 20,
             'execution': {'success': True, 'error': None}}).encode())
         print(f'[FAST REPLY] kind=earthquakes handler_seconds={time.perf_counter() - started:.3f}', flush=True)
+
+    async def _add_note(self, vault, note, request_id):
+        try:
+            reply, error = await asyncio.to_thread(add_note, vault, note), None
+        except VaultError as exc:
+            reply, error = str(exc), 'note'
+        await self.nc.publish('ultron.voice', json.dumps({
+            'text': reply, 'speech': reply, 'requestId': request_id, 'speechTtl': 20,
+            'execution': {'success': error is None, 'error': error}}).encode())
 
     async def _gesture_mode(self, command, request_id):
         """Ask the vision service to switch gesture mode and say what happened."""

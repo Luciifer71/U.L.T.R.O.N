@@ -14,7 +14,8 @@ Ask Ultron about recent earthquakes, by voice or in the command box. No setup, k
   such as "near me" or "Europe".
 - If the survey can't be reached, Ultron uses the last good data and says how old it is. With no data at all it says it
   does not know; it never reports "no earthquakes" because of a failed download.
-- Only the feed's address is requested. The words you say and the place you ask about stay on your computer.
+- The survey never sees your question: Ultron downloads the whole feed and filters it on your computer. As with every
+  reply, the spoken answer goes to Microsoft's online Edge voice.
 - This is not an early-warning system. Follow your local authorities in an emergency.
 
 The idea and the data-checking approach come from [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) (MIT);

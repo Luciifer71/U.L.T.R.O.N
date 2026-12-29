@@ -4,8 +4,8 @@
 Japan?". The idea and the checking rules (reject a malformed snapshot whole,
 keep the last good one, always say when data is old) come from God's Eye View
 (github.com/bilawalsidhu/gods-eye-view, MIT); this is an independent
-implementation. Only the feed's name is requested: the user's words never
-leave the computer.
+implementation. Only the feed's name is requested: the survey never sees the
+user's words.
 """
 from dataclasses import dataclass
 import json
