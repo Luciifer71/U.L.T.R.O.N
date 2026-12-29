@@ -18,6 +18,7 @@ implemented or planned; no God's Eye View source or datasets have been copied.
 - [ ] Operational dashboard for current task, pending plan, health and stop controls.
 - [ ] Generation-scoped referents so late/cancelled results cannot restore old context.
 - [ ] Paired, revocable device authentication before future iPhone integration.
+- [x] Spoken earthquake updates from the public USGS feed, with data age (`earthquakes.md`).
 - [ ] Provider recovery based on valid fresh data, not merely an open connection.
 
 Source of design inspiration: bilawalsidhu/gods-eye-view at

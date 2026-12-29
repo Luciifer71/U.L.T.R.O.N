@@ -40,6 +40,7 @@ for CUDA validation, microphone selection and fallback behavior.
 ### Optional integrations
 
 - **Google:** follow [account setup, privacy and coverage](google-updates.md).
+- **Earthquakes:** no setup; see [what you can ask](earthquakes.md).
   Installation does not connect an account. Google consent is required; tokens
   use Windows Credential Manager. Access cannot send or delete emails.
 - **YouTube playback:** run `scripts/windows/setup-youtube-playback.cmd` and read the
