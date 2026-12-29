@@ -58,7 +58,7 @@ def test_daemon_registers_snapshot_before_startup_speech(daemon_module):
             speaking = True
             state_version = 123
             def __init__(self, *a, **kw): pass
-            async def speak_and_wait(self, text):
+            async def speak_and_wait(self, text, rest=None):
                 assert 'ultron.voice.state' in handlers
                 await asyncio.Event().wait()
         module.UltronVoiceEngine = Voice
@@ -227,3 +227,102 @@ def test_old_experiment_messages_never_lock_or_open_anything(daemon_module, monk
     asyncio.run(daemon.message_handler(SimpleNamespace(subject=subject, data=json.dumps(payload).encode())))
     assert acted == []
     assert subject not in module.SUBJECTS, 'the daemon no longer listens there'
+
+
+# ------------------------------------------- first sentence, then the rest
+
+def _speaking_daemon(module, monkeypatch):
+    """A daemon with the real voice engine, a fake voice service and an instant player."""
+    log = []
+
+    async def publish(subject, payload): log.append(('mic closed', json.loads(payload)['speaking']))
+    async def flush(): pass
+
+    class Communicate:
+        def __init__(self, text, *args, **kwargs): self.text = text
+        async def stream(self): yield {'type': 'audio', 'data': self.text.encode()}
+    module.edge_tts.Communicate = Communicate
+    music = module.pygame.mixer.music
+    monkeypatch.setattr(music, 'load', lambda audio: log.append(('played', audio.read().decode())))
+    busy = []
+    monkeypatch.setattr(music, 'play', lambda: busy.extend([True, False]))
+    monkeypatch.setattr(music, 'get_busy', lambda: busy.pop(0) if busy else False)
+    daemon = module.ActionDaemon()
+    daemon.voice = module.UltronVoiceEngine(
+        SimpleNamespace(is_connected=True, publish=publish, flush=flush), asyncio.get_running_loop())
+    daemon.speech_queue = module.SpeechQueue(daemon.speak_and_wait)
+    return daemon, log
+
+
+def _part(text): return SimpleNamespace(data=json.dumps({'speech': text, 'taskId': 't'}).encode())
+def _final(**fields): return SimpleNamespace(subject='ultron.voice', data=json.dumps(
+    {'text': 'First. Second.', 'speech': 'Second.', 'taskId': 't', 'continues': True, **fields}).encode())
+
+
+@pytest.mark.parametrize('final_first', [False, True])
+def test_rest_follows_the_first_sentence_with_the_microphone_closed(daemon_module, monkeypatch, final_first):
+    async def run():
+        daemon, log = _speaking_daemon(daemon_module, monkeypatch)
+        worker = asyncio.create_task(daemon.speech_queue.run())
+        if final_first:
+            await daemon.message_handler(_final())
+        await daemon.part_handler(_part('First.'))
+        await asyncio.sleep(0.1)
+        if not final_first:
+            assert log == [('mic closed', True), ('played', 'First.')]
+            await daemon.message_handler(_final())
+        await asyncio.sleep(0.6)
+        assert log == [('mic closed', True), ('played', 'First.'), ('played', 'Second.'), ('mic closed', False)]
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError): await worker
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('fields', [{'speech': ''}, {'silent': True}])
+def test_nothing_more_to_say_opens_the_microphone(daemon_module, monkeypatch, fields):
+    async def run():
+        daemon, log = _speaking_daemon(daemon_module, monkeypatch)
+        worker = asyncio.create_task(daemon.speech_queue.run())
+        await daemon.part_handler(_part('First.'))
+        await daemon.message_handler(_final(**fields))
+        await asyncio.sleep(0.5)
+        assert log == [('mic closed', True), ('played', 'First.'), ('mic closed', False)]
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError): await worker
+    asyncio.run(run())
+
+
+def test_stop_speaking_also_drops_the_rest(daemon_module, monkeypatch):
+    async def run():
+        daemon, log = _speaking_daemon(daemon_module, monkeypatch)
+        worker = asyncio.create_task(daemon.speech_queue.run())
+        await daemon.part_handler(_part('First.'))
+        await asyncio.sleep(0.1)
+        await daemon.speech_queue.cancel()
+        await daemon.message_handler(_final())
+        await asyncio.sleep(0.1)
+        assert log == [('mic closed', True), ('played', 'First.'), ('mic closed', False)]
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError): await worker
+    asyncio.run(run())
+
+
+def test_missing_rest_does_not_keep_the_microphone_closed(daemon_module, monkeypatch):
+    monkeypatch.setattr(daemon_module, 'REST_TIMEOUT_SEC', 0.05)
+    async def run():
+        daemon, log = _speaking_daemon(daemon_module, monkeypatch)
+        worker = asyncio.create_task(daemon.speech_queue.run())
+        await daemon.part_handler(_part('First.'))
+        await asyncio.sleep(0.6)
+        assert log[-1] == ('mic closed', False)
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError): await worker
+    asyncio.run(run())
+
+
+def test_unfinished_replies_do_not_pile_up(daemon_module):
+    async def run():
+        daemon = _bare_daemon(daemon_module)
+        for number in range(50): daemon._rest_of(str(number))
+        assert len(daemon.rests) == 8 and '49' in daemon.rests
+    asyncio.run(run())

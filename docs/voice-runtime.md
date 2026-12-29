@@ -322,3 +322,17 @@ address. This is a bounded allowlist, not an arbitrary search through quoted or
 reported commands. Capability variants including the observed `give-abilities`
 transcription use the factual fast reply. The voice daemon now honors a separate
 `speech` field, including explicit empty speech, instead of preferring full `text`.
+
+## Speaking before the reply is finished
+
+For ordinary questions, Ultron speaks the first sentence while the model is still writing the rest:
+
+1. The brain sends the first complete sentence on `ultron.voice.part`, which only the action daemon hears.
+2. The daemon closes the microphone, speaks it and waits for the rest. The download of the rest starts as soon as it
+   arrives, while the first sentence is still playing.
+3. The complete reply goes out on `ultron.voice` as before, so the Ops panel shows it once and in full. With
+   `continues: true`, its `speech` field holds only what has not been spoken. The microphone opens after that.
+
+It is never used for requests to do something, and a sentence claiming that something was done waits for the brain's
+checks. If the final reply turns out different, it is spoken in full. "Stop speaking" typed in the Ops panel, or its
+Stop button, drops the rest too. If the rest never comes, the microphone opens after 60 seconds.

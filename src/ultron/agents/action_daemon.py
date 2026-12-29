@@ -9,7 +9,7 @@ from typing import Any, Dict
 import edge_tts
 import pygame
 from nats.aio.client import Client as NATS
-from ultron.control.reply_delivery import SpeechQueue
+from ultron.control.reply_delivery import VOICE_PART_SUBJECT, SpeechQueue
 from ultron.control.operations import OPS_PREFIX, heartbeat_loop
 from ultron.control.pointer_input import POINTER_SUBJECT, VISION_STATE_SUBJECT, PointerController
 from ultron.control.window_control import WINDOW_SUBJECT, WindowController
@@ -22,6 +22,9 @@ NATS_URL = os.getenv("NATS_URL", "nats://127.0.0.1:4222")
 # the PC) and "ultron.audio" handlers were removed: gesture mode replaced them.
 VOICE_SUBJECT = "ultron.voice"
 SUBJECTS = (VOICE_SUBJECT,)
+
+# How long to wait, microphone closed, for the rest of a reply after its first sentence.
+REST_TIMEOUT_SEC = 60
 
 # Voice configuration tuned for Ultron's dark, imposing tone
 ULTRON_VOICE = "en-US-ChristopherNeural"
@@ -61,40 +64,63 @@ class UltronVoiceEngine:
             except Exception as e:
                 logger.error(f"[ULTRON VOICE STATUS ERROR]: {e}")
 
-    async def speak_and_wait(self, text: str):
-        """Wait for mixer playback; software status cannot prove physical audibility."""
+    async def _synthesize(self, text: str) -> bytes:
+        communicate = edge_tts.Communicate(
+            text,
+            ULTRON_VOICE,
+            pitch=ULTRON_PITCH,
+            rate=ULTRON_RATE,
+        )
+        audio_data = bytearray()
+        async with asyncio.timeout(20):
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    audio_data.extend(chunk["data"])
+        if not audio_data:
+            raise RuntimeError('Speech synthesis returned no audio')
+        logger.info('[TTS READY]: synthesized_bytes=%d', len(audio_data))
+        return bytes(audio_data)
+
+    async def _play(self, audio_data: bytes):
+        sound_file = io.BytesIO(audio_data)
+        pygame.mixer.music.load(sound_file)
+        pygame.mixer.music.play()
+        if not pygame.mixer.music.get_busy():
+            raise RuntimeError('Audio mixer did not start playback')
+        started = time.monotonic()
+        logger.info('[TTS PLAYBACK STARTED]: mixer active; physical audibility unverified')
+        async with asyncio.timeout(90):
+            while pygame.mixer.music.get_busy():
+                await asyncio.sleep(0.05)
+        logger.info('[TTS PLAYBACK FINISHED]: elapsed_seconds=%.3f', time.monotonic() - started)
+
+    async def _prepare_rest(self, rest) -> bytes | None:
+        """Download the rest of a reply while its first sentence is playing."""
+        async with asyncio.timeout(REST_TIMEOUT_SEC):
+            text = await rest
+        if not text:
+            return None
+        logger.info(f'>>> [ULTRON SPEAKING]: "{text}"')
+        return await self._synthesize(text)
+
+    async def speak_and_wait(self, text: str, rest=None):
+        """Wait for mixer playback; software status cannot prove physical audibility.
+
+        With ``rest`` (a future), the microphone stays closed until that is spoken too.
+        """
         if not text:
             return
 
         async with self._lock:
             logger.info(f'>>> [ULTRON SPEAKING]: "{text}"')
+            preparing = asyncio.create_task(self._prepare_rest(rest)) if rest else None
             try:
                 await self._notify_speaking_state(True)
-                communicate = edge_tts.Communicate(
-                    text,
-                    ULTRON_VOICE,
-                    pitch=ULTRON_PITCH,
-                    rate=ULTRON_RATE,
-                )
-                audio_data = bytearray()
-                async with asyncio.timeout(20):
-                    async for chunk in communicate.stream():
-                        if chunk["type"] == "audio":
-                            audio_data.extend(chunk["data"])
-                if not audio_data:
-                    raise RuntimeError('Speech synthesis returned no audio')
-                logger.info('[TTS READY]: synthesized_bytes=%d', len(audio_data))
-                sound_file = io.BytesIO(audio_data)
-                pygame.mixer.music.load(sound_file)
-                pygame.mixer.music.play()
-                if not pygame.mixer.music.get_busy():
-                    raise RuntimeError('Audio mixer did not start playback')
-                started = time.monotonic()
-                logger.info('[TTS PLAYBACK STARTED]: mixer active; physical audibility unverified')
-                async with asyncio.timeout(90):
-                    while pygame.mixer.music.get_busy():
-                        await asyncio.sleep(0.05)
-                logger.info('[TTS PLAYBACK FINISHED]: elapsed_seconds=%.3f', time.monotonic() - started)
+                await self._play(await self._synthesize(text))
+                if preparing:
+                    audio_data = await preparing
+                    if audio_data:
+                        await self._play(audio_data)
 
             except TimeoutError:
                 logger.error('[ULTRON VOICE ERROR]: Speech timed out; stopping playback and releasing microphone gate.')
@@ -102,6 +128,9 @@ class UltronVoiceEngine:
                 logger.error(f"[ULTRON VOICE ERROR]: {e}")
 
             finally:
+                if preparing:
+                    preparing.cancel()
+                    await asyncio.gather(preparing, return_exceptions=True)
                 pygame.mixer.music.stop()
                 # Buffer gap to absorb room reverberation
                 await asyncio.sleep(0.3)
@@ -115,6 +144,7 @@ class ActionDaemon:
         self.nc = NATS()
         self.voice: UltronVoiceEngine = None
         self._shutdown_event = asyncio.Event()
+        self.rests = {}  # task id -> future with the rest of a reply being written
         # Air mouse (gesture stage G2): acts only while gesture mode is on.
         self.pointer = PointerController.for_this_platform()
         # Window gestures (G3): throw to another monitor, two-hand resize. Gesture mode only.
@@ -122,11 +152,29 @@ class ActionDaemon:
         # Shortcut gestures (G4): media, volume, copy/paste, screenshot, lock. Gesture mode only.
         self.shortcuts = ShortcutController.for_this_platform()
 
-    async def speak_and_wait(self, text: str):
+    async def speak_and_wait(self, text: str, rest=None):
         """Delegates voice execution to UltronVoiceEngine."""
         if not text or not self.voice:
             return
-        await self.voice.speak_and_wait(text)
+        await self.voice.speak_and_wait(text, rest)
+
+    def _rest_of(self, task_id: str) -> asyncio.Future:
+        """Created by whichever message arrives first: the subjects have no shared order."""
+        if task_id not in self.rests:
+            self.rests[task_id] = asyncio.get_running_loop().create_future()
+            for old in list(self.rests)[:-8]:
+                del self.rests[old]
+        return self.rests[task_id]
+
+    async def part_handler(self, msg):
+        """Speak the first sentence of a reply that is still being written."""
+        try:
+            payload = json.loads(msg.data.decode())
+            text, task_id = payload["speech"], payload["taskId"]
+        except (ValueError, KeyError, TypeError):
+            return
+        if isinstance(text, str) and text and isinstance(task_id, str):
+            self.speech_queue.submit(text, rest=self._rest_of(task_id))
 
     async def message_handler(self, msg):
         """Speak replies. Nothing else."""
@@ -141,6 +189,12 @@ class ActionDaemon:
             return
         try:
             speech_text = payload.get("speech") if "speech" in payload else payload.get("text")
+            if payload.get("continues") and isinstance(payload.get("taskId"), str):
+                # Its first sentence is already being spoken, or was cancelled with the rest.
+                rest = self._rest_of(payload["taskId"])
+                if not rest.done():
+                    rest.set_result("" if payload.get("silent") else speech_text)
+                return
             if speech_text and not payload.get("silent"):
                 key = payload.get("statusKey")
                 self.speech_queue.submit(speech_text, key=key if isinstance(key, str) else None,
@@ -223,6 +277,7 @@ class ActionDaemon:
             pass
         await self.nc.subscribe("ultron.voice.cancel", cb=cancel_speech)
         await self.nc.subscribe("ultron.voice.state", cb=voice_state)
+        await self.nc.subscribe(VOICE_PART_SUBJECT, cb=self.part_handler)
         for subject in SUBJECTS:
             await self.nc.subscribe(subject, cb=self.message_handler)
         await self.nc.flush()

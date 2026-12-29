@@ -61,7 +61,7 @@ from ultron.core.visual_events import publish_visual_event
 
 from ultron.control.system_info import collect_telemetry, format_telemetry, format_uptime, format_runtime_status
 from ultron.control.capability_broker import CapabilityBroker
-from ultron.control.reply_delivery import IntentInbox
+from ultron.control.reply_delivery import VOICE_PART_SUBJECT, EarlySpeech, IntentInbox
 from ultron.control.read_requests import read_request_kinds, read_request_reply
 from ultron.control.local_facts import clock_reply, disk_reply, capabilities_reply
 from ultron.control.vault import VaultError, answer_messages, notes_topic, search as search_notes, vault_root
@@ -1215,6 +1215,9 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
 
     async def _model_chat(self, **kwargs):
         started = time.perf_counter()
+        early = getattr(self, "_early_speech", None)
+        if early is not None:
+            kwargs["on_text"] = early.on_text
         try:
             return await self.ollama.chat(**kwargs)
         finally:
@@ -2918,6 +2921,7 @@ async def main():
             print(f"[BRAIN TIMING] [task={task_id}] handler_lock_wait_seconds={time.perf_counter() - received_at:.3f}", flush=True)
             brain._tier_record = TierRecord(task_id)
             tier_outcome, replied_at, prompt = "error", None, ""
+            early = None
 
             try:
                 data = json.loads(msg.data.decode())
@@ -2951,6 +2955,12 @@ async def main():
                 else:
                     planning_started = time.perf_counter()
                     brain.operations.stage(task_id, "planning")
+                    if not contains_physical_action_request(prompt):
+                        async def speak_early(sentence):
+                            await nc.publish(VOICE_PART_SUBJECT, json.dumps(
+                                {"speech": sentence, "taskId": task_id}).encode())
+                        early = brain._early_speech = EarlySpeech(
+                            speak_early, lambda: brain.operations.stop_requested(task_id))
                     reply_text, pending_actions = await brain.process_intent(
                         prompt,
                         task_id,
@@ -3045,7 +3055,9 @@ async def main():
                 payload = json.dumps(
                     {
                         "text": reply_text,
-                        "speech": reply_text,
+                        "speech": early.rest(reply_text) if early else reply_text,
+                        # Its first sentence was sent to the daemon already.
+                        "continues": bool(early and early.spoken),
                         "taskId": task_id,
                         "requestId": data.get("requestId") if isinstance(data.get("requestId"), str) else None,
                         # A stopped task's reply is shown on the dashboard, not spoken.
@@ -3126,6 +3138,7 @@ async def main():
                                 "An internal error occurred "
                                 "while processing your request."
                             ),
+                            "continues": bool(early and early.spoken),
                             "taskId": task_id,
                         },
                         separators=(",", ":"),
@@ -3153,6 +3166,7 @@ async def main():
                     task_id=task_id,
                 )
             finally:
+                brain._early_speech = None
                 brain.operations.finish(task_id)
                 record, brain._tier_record = brain._tier_record, None
                 if prompt:  # An empty message is not a request.
