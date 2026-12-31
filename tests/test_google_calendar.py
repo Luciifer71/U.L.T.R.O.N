@@ -288,7 +288,7 @@ def test_brain_answers_without_the_model(monkeypatch, tmp_path):
     from test_user_facts import run_brain
     brain_agent = pytest.importorskip('ultron.agents.brain_agent')
     google = Google()
-    monkeypatch.setattr(brain_agent, 'ScheduleDesk', lambda: ScheduleDesk(lambda: GoogleCalendar(google, tmp_path)))
+    monkeypatch.setattr(brain_agent, 'ReminderDesk', lambda: ScheduleDesk(lambda: GoogleCalendar(google, tmp_path)))
     published, calls, _ = run_brain(monkeypatch, {'say': [
         'Remember to buy milk', 'Tomorrow at 5 pm', 'Remind me to check my email tomorrow at 9 am',
         "What's on my calendar tomorrow?", 'Cancel that', 'Why is the sky blue?']})

@@ -10,10 +10,11 @@ in to your Google account. It keeps them in a separate calendar named **ULTRON**
 | "Add Mum's birthday on 5 March all day to my calendar" | All-day event; alert at 9 AM the day before |
 | "Remind me to call mum at 5" | Reminder with an alert at that time |
 | "Remind me every Monday at 8 to take my sports kit" | Repeats weekly; "every day" and "every weekday" also work |
+| "Set a timer for 5 minutes", "Set a pasta timer for 8 minutes" | Pop-up on this PC only; works without Google |
 | "What's on my schedule tomorrow?" | Reads your main calendar and the ULTRON one |
 | "What are my reminders?" | Reads the reminders Ultron added |
 | "Cancel that" | Removes what you added in the last 5 minutes |
-| "Cancel my dentist appointment" | Removes it, or asks which one |
+| "Cancel my dentist appointment", "Cancel the pasta timer" | Removes it, or asks which one |
 
 ## How days and times are decided
 
@@ -25,6 +26,21 @@ Fixed rules work them out, never the AI model, and Ultron reads the result back.
 - If the day or time is missing, impossible or not understood, Ultron asks and adds
   nothing. You can answer with just the day or time within 2 minutes.
 - If Google and the computer use different time zones, repeating entries are refused.
+
+## Pop-ups on the PC
+
+Windows Task Scheduler shows a window with a sound, even when Ultron is closed. It stays
+until you press OK: 10 minutes before an event, at the time of a reminder or timer, and
+at 9 AM the day before an all-day event.
+
+- If the PC was off or asleep, the pop-up appears once it is on again; Windows can take
+  about 10 minutes. You must be signed in to Windows.
+- Before showing it, the PC checks Google. If you deleted the event on your phone nothing
+  appears; if you moved it later, the pop-up moves too. If you moved it **earlier**, the
+  phone alerts on time but the PC still uses the old time. Offline, it shows anyway.
+- Pop-ups are made only for what you add by voice on this PC. You can see them in Task
+  Scheduler, in the **Ultron** folder. If you move Ultron's own folder, earlier
+  pop-ups stop working.
 
 ## Set-up
 
@@ -42,5 +58,5 @@ Fixed rules work them out, never the AI model, and Ultron reads the result back.
   never changed. Gmail stays read-only.
 - What you ask to add goes to Google. Event titles are spoken and appear in the local
   speech log. They are never given to the AI model.
-- Not available: inviting people, moving an event by voice, monthly repeats, snooze,
-  timers and pop-ups on the computer.
+- Reminders waiting on this PC are stored in the local `ultron_memory.db`.
+- Not available: inviting people, moving an event by voice, monthly repeats and snooze.
