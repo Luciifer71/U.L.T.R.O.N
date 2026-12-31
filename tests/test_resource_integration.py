@@ -526,12 +526,12 @@ def test_unoffered_or_compound_choice_does_not_dispatch(tmp_path, monkeypatch, c
     ('Can you brief me about my latest email updates?', 'Not connected'),
     ('Is there any later latest calendar updates?', 'Not connected'),
     ('Check my calendar next week', 'cached email importance counts'),
-    ('Delete my emails', 'read-only'),
+    ('Delete my emails', 'cannot send, delete or change email'),
     ('check my calendar', 'Not connected'),
     ('What time is it?', 'local time'),
     ("What is today's date?", 'local date'),
     ('How much disk space is free?', 'Other volumes were not checked'),
-    ('What can you do?', 'scheduled reminders are not connected'),
+    ('What can you do?', 'events and reminders in my own Google calendar'),
 ])
 def test_local_facts_never_call_model_or_stage_actions(tmp_path, monkeypatch, prompt, expected):
     brain = make_brain(tmp_path, monkeypatch, [])

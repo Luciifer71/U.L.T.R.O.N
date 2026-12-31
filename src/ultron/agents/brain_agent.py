@@ -37,6 +37,8 @@ import re
 
 import inspect
 
+from datetime import datetime
+
 import uuid
 
 import time
@@ -66,6 +68,7 @@ from ultron.control.read_requests import read_request_kinds, read_request_reply
 from ultron.control.local_facts import clock_reply, disk_reply, capabilities_reply
 from ultron.control.vault import VaultError, answer_messages, notes_topic, search as search_notes, vault_root
 from ultron.control import user_facts
+from ultron.control.google_calendar import ScheduleDesk
 from ultron.control.google_updates import GoogleUpdates, route_request as google_request_kind
 from ultron.control.request_planning import explicit_launch_plan, explicit_resource_plan, PlanClarification, validate_application_targets
 from ultron.resources.config import create_service as create_resource_service
@@ -3205,12 +3208,32 @@ async def main():
             await nc.publish(msg.reply, json.dumps(
                 {"stoppedTask": stopped, "clearedQueued": cleared}).encode())
 
+    desk = ScheduleDesk()
+    desk_jobs = set()  # asyncio only keeps weak references
+
+    async def answer_schedule(request, now, request_id):
+        reply, ok = await asyncio.to_thread(desk.reply, request, now)
+        await nc.publish("ultron.voice", json.dumps({
+            "text": reply, "speech": reply, "requestId": request_id, "speechTtl": 20,
+            "execution": {"success": ok, "error": None if ok else "schedule"}}).encode())
+        print(f"[FAST REPLY] kind=schedule success={ok}", flush=True)
+
     async def receive_intent(msg):
-        # "Remember that my email is ..." must not be answered as a question about email.
         try:
-            memory = user_facts.is_memory_request(json.loads(msg.data.decode()).get("prompt"))
+            data = json.loads(msg.data.decode())
+            prompt, request_id = data.get("prompt"), data.get("requestId")
         except (ValueError, AttributeError):
-            memory = False
+            prompt = request_id = None
+        now = datetime.now()
+        request = desk.understand(prompt, now)
+        if request:
+            # In the background: a slow Google reply must not hold up "stop speaking".
+            job = asyncio.create_task(answer_schedule(request, now, request_id))
+            desk_jobs.add(job)
+            job.add_done_callback(desk_jobs.discard)
+            return
+        # "Remember that my email is ..." must not be answered as a question about email.
+        memory = user_facts.is_memory_request(prompt)
         await (inbox.pending.put(msg) if memory else inbox.receive(msg))
 
     async def ops_heartbeat(msg):
