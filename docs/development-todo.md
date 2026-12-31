@@ -51,6 +51,7 @@ not endless inference, unlimited retries or an assistant that cannot be stopped.
 
 ## Adopt OpenJarvis ideas (see `openjarvis-review.md`; independent implementations)
 - [ ] Phase E: automatic long-term memory; scheduler and reminders.
+      - [x] Automatic memory of facts about the user (`memory.md`).
       - [x] Obsidian notes: add to today's note, answer from notes (`notes.md`).
 - [ ] Phase F: spoken morning briefing; proactive agent with approval tiers;
       prompt-injection scanning, taint tracking and loop guard.

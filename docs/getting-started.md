@@ -42,6 +42,7 @@ for CUDA validation, microphone selection and fallback behavior.
 - **Google:** follow [account setup, privacy and coverage](google-updates.md).
 - **Earthquakes:** no setup; see [what you can ask](earthquakes.md).
 - **Obsidian notes:** set one folder; see [notes](notes.md).
+- **Memory:** Ultron remembers what you tell it about yourself; see [memory](memory.md).
   Installation does not connect an account. Google consent is required; tokens
   use Windows Credential Manager. Access cannot send or delete emails.
 - **YouTube playback:** run `scripts/windows/setup-youtube-playback.cmd` and read the

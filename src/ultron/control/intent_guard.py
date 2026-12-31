@@ -629,7 +629,6 @@ def normalize_tool_calls(
         # Required-argument guards for the remaining high-impact tools.
         required = {
             "run_python_script": "script_path",
-            "recall_facts": "search_term",
             "query_knowledge_base": "query",
             "live_web_search": "query",
             "control_media": "action",
