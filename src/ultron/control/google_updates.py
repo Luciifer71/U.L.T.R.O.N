@@ -1,4 +1,4 @@
-"""Optional read-only Google updates. Remote text never enters the action planner."""
+"""Optional Google sign-in and read-only updates. Remote text never enters the action planner."""
 from __future__ import annotations
 import asyncio
 from contextlib import ExitStack, closing
@@ -14,8 +14,10 @@ import time
 
 from ultron.control.google_routing import request_kind, route_request
 
+# Lets Ultron make its own calendar and change only that one.
+WRITE_SCOPE = 'https://www.googleapis.com/auth/calendar.app.created'
 SCOPES = ['https://www.googleapis.com/auth/gmail.readonly',
-          'https://www.googleapis.com/auth/calendar.events.readonly']
+          'https://www.googleapis.com/auth/calendar.events.readonly', WRITE_SCOPE]
 SERVICE = 'Ultron.Google.ReadOnly'
 
 
@@ -52,8 +54,8 @@ def failure_details(error):
         code, advice = 'consent_timeout', 'Google sign-in was not finished within 5 minutes. Run connect again and complete it in the browser.'
     elif stage == 'consent' and (isinstance(error, GoogleScopeError) or type(error) is Warning):
         # oauthlib raises a bare Warning when Google grants fewer scopes than requested.
-        code, advice = 'scopes_missing', ('Both permissions are required. On Google\'s consent screen, tick "Read your Gmail" '
-                                          'and "View events on your calendars" (or "Select all"), then continue.')
+        code, advice = 'scopes_missing', ('All three permissions are required. On Google\'s consent screen, tick "Select all" '
+                                          '(read Gmail, view calendar events, and make secondary calendars), then continue.')
     elif stage == 'consent' and ('oauthlib.oauth2.rfc6749.errors', 'MismatchingStateError') in classes:
         code, advice = 'consent_state', 'The browser returned an old sign-in page. Close Google sign-in tabs and run connect again.'
     elif isinstance(error, ImportError):
@@ -123,8 +125,9 @@ def credentials():
     saved = connection_stage('credential_read', lambda: vault().get_password(SERVICE, 'credentials'))
     if not saved:
         raise GoogleNotConnectedError('Google is not connected')
+    # Keep the permissions this sign-in was given: asking for newer ones here would fail to refresh.
     creds = connection_stage('credential_decode',
-                            lambda: Credentials.from_authorized_user_info(json.loads(saved), SCOPES))
+                            lambda: Credentials.from_authorized_user_info(json.loads(saved)))
     if not creds.valid:
         request = Request()
         def bounded_request(*args, **kwargs):
@@ -140,23 +143,24 @@ def credentials():
     return creds
 
 
-
-def google_clients():
+def build_client(creds, api, version):
     from googleapiclient.discovery import build
     import google_auth_httplib2
     import httplib2
-    creds = credentials()
-    def client(api, version):
-        http = google_auth_httplib2.AuthorizedHttp(creds, http=httplib2.Http(timeout=15))
-        try:
-            return connection_stage('client_build',
-                                    lambda: build(api, version, http=http, cache_discovery=False))
-        except BaseException:
-            http.close()
-            raise
-    gmail = client('gmail', 'v1')
+    http = google_auth_httplib2.AuthorizedHttp(creds, http=httplib2.Http(timeout=15))
     try:
-        return gmail, client('calendar', 'v3')
+        return connection_stage('client_build',
+                                lambda: build(api, version, http=http, cache_discovery=False))
+    except BaseException:
+        http.close()
+        raise
+
+
+def google_clients():
+    creds = credentials()
+    gmail = build_client(creds, 'gmail', 'v1')
+    try:
+        return gmail, build_client(creds, 'calendar', 'v3')
     except BaseException:
         gmail.close()
         raise
@@ -205,7 +209,7 @@ def connect(client_file):
         creds = flow.run_local_server(host='127.0.0.1', port=0, timeout_seconds=300,
                                       access_type='offline', prompt='consent')
         if not creds.has_scopes(SCOPES):
-            raise GoogleScopeError('Both read-only permissions are required.')
+            raise GoogleScopeError('All permissions are required.')
     except Exception as error:
         raise GoogleStageError('consent', error) from None
     # Reset old account cache before storing a new account's credentials.
@@ -293,10 +297,11 @@ class GoogleUpdates:
 
     def spoken_reply(self, kind='all'):
         if kind == 'connection':
-            return ('I support read-only Gmail and Google Calendar updates. ' +
+            return ('I can read Gmail and Google Calendar, and add events to my own calendar. ' +
                     (self.status if self.enabled else 'Google is not connected on this computer.'))
         if kind == 'unsupported':
-            return 'Google access is read-only. I cannot send, delete or change email or calendar events.'
+            return ('I cannot send, delete or change email, or change events I did not add. To add one, say: '
+                    'schedule a dentist appointment on 5 January at 4 PM.')
         if kind == 'clarify':
             return 'I can report cached email importance counts and primary-calendar events for the next 24 hours. Please ask for email updates, calendar updates, or both; other actions need a separate request.'
         if not self.enabled:

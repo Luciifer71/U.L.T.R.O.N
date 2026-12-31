@@ -20,7 +20,7 @@ def main():
             if not args.client:
                 parser.error('--client is required for connect')
             connect(args.client)
-            print('Google read-only access saved in Windows Credential Manager. Restart Ultron to begin syncing.')
+            print('Google access saved in Windows Credential Manager. Restart Ultron to begin syncing.')
         elif args.command == 'disconnect':
             disconnect()
             print('Local credentials and cache removed. Also revoke Ultron in your Google account connections.')

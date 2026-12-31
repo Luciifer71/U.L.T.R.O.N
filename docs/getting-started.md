@@ -40,6 +40,7 @@ for CUDA validation, microphone selection and fallback behavior.
 ### Optional integrations
 
 - **Google:** follow [account setup, privacy and coverage](google-updates.md).
+- **Events and reminders:** by voice, in Google Calendar; see [calendar](calendar.md).
 - **Earthquakes:** no setup; see [what you can ask](earthquakes.md).
 - **Obsidian notes:** set one folder; see [notes](notes.md).
 - **Memory:** Ultron remembers what you tell it about yourself; see [memory](memory.md).

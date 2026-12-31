@@ -1,4 +1,6 @@
-# Read-only Google updates (Windows, optional)
+# Google set-up and updates (Windows, optional)
+
+To add events and reminders by voice, see [Calendar events and reminders](calendar.md).
 
 After one-time consent, the brain starts a background sync on startup and polls
 approximately every five minutes, with capped backoff on failure. Existing wake-word
@@ -20,16 +22,17 @@ installing this code.
    .\.venv\Scripts\python.exe -m pip install -r requirements/google.txt
    .\.venv\Scripts\python.exe .\run_ultron.py google connect --client "C:\path\client_secret.json"
    ```
-3. Sign in to the intended account and grant both read-only scopes in Google's
-   browser consent screen. Google may show a checkbox per permission: tick both
-   (or **Select all**) before continuing, or the connection is refused. Restart the normal launcher or `scripts/windows/start-qwen3-trial.cmd`.
+3. Sign in to the intended account and grant all three permissions in Google's
+   browser consent screen: read Gmail, view calendar events, and make secondary
+   calendars. Google may show a checkbox per permission: tick **Select all** before continuing, or the connection is refused. Restart the normal launcher or `scripts/windows/start-qwen3-trial.cmd`.
 
 Tokens are held by Windows Credential Manager, with no plaintext fallback. Local
 cache lives under `%LOCALAPPDATA%\Ultron\google`, outside the repository and support
 bundle allowlist. It contains message IDs, subjects, priority reasons and upcoming
 event titles/times in plaintext under your Windows user profile. Protect that account.
-Bodies are processed in memory, not stored. Private titles are not spoken or sent
-to Ollama. Review them locally with:
+Bodies are processed in memory, not stored. Email subjects are not spoken, and no
+titles are sent to Ollama. Event titles are spoken when you ask for your schedule.
+Review them locally with:
 
 ```powershell
 .\.venv\Scripts\python.exe .\run_ultron.py google review
@@ -49,7 +52,7 @@ Google can expire refresh tokens after seven days; reconnect when necessary.
 
 | Code | Meaning and fix |
 | --- | --- |
-| `scopes_missing` | A permission box was left unticked. Run connect again and tick both. |
+| `scopes_missing` | A permission box was left unticked. Run connect again and tick Select all. |
 | `consent_timeout` | Sign-in was not finished within 5 minutes. Run connect again. |
 | `consent_denied` | Sign-in was cancelled, or Google said "Access blocked". Add the account as a test user (below). |
 | `consent_state` | An old sign-in tab answered. Close Google sign-in tabs and retry. |
@@ -71,6 +74,7 @@ open **Audience**:
 ## Coverage and honest limits
 
 - Read-only Gmail and primary Calendar, no send/delete/mark-read/change-label tools.
+  Only the separate ULTRON calendar can be changed.
   “Flagging” means local priority reasons and count announcements, not Gmail labels.
 - Every sync refreshes the newest 25 messages plus the next 25-message archive page,
   including spam/trash. Checkpoints advance only after a successful page batch.

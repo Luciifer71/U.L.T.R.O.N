@@ -39,5 +39,6 @@ def capabilities_reply():
         'Named songs use Spotify after account connection, otherwise YouTube; local media needs a folder. '
         'Connected Spotify supports playback, pause, resume, skipping, queueing, volume and current-track status. Without connection I can open Spotify search only. '
         'Availability depends on this computer and its configuration. '
-        'Read-only email and calendar updates require optional Google setup. iPhone calls, smart-home control and scheduled reminders are not connected.'
+        'With optional Google setup I report email and calendar updates, and add, list and cancel events and reminders in my own Google calendar. '
+        'iPhone calls and smart-home control are not connected.'
     )

@@ -11,7 +11,7 @@ Ultron remembers facts about you: on the spot when you ask, and by itself from w
 | "My favourite game is Celeste" | Replaces the favourite game saved by a phrase like the one above |
 | "What do you remember about me?" / "... about my exam?" | Lists the facts |
 | "Forget my exam" | Deletes that fact. If several match, Ultron asks which one |
-| "Remember to buy milk" | Not saved: Ultron has no reminders yet |
+| "Remember to buy milk" | Asks when, then adds a [reminder](calendar.md) |
 
 There is no "forget everything", so a misheard sentence cannot wipe the memory.
 
