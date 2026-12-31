@@ -311,7 +311,8 @@ def test_failed_action_does_not_contaminate_next_conversation(monkeypatch):
 
 
 def test_restart_keeps_facts_but_does_not_restore_mixed_chat_log(monkeypatch):
-    monkeypatch.setattr('ultron.agents.brain_agent.get_all_facts', lambda: [{'key': 'name', 'value': 'Krish'}])
+    monkeypatch.setattr('ultron.control.user_facts.get_all_facts',
+                        lambda: [{'key': 'name', 'value': 'Krish', 'said': '2026-12-30'}])
     brain = object.__new__(UltronBrain)
     brain.refresh_system_prompt()
     assert len(brain.history) == 1

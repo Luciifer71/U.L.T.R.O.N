@@ -64,6 +64,13 @@ def init_memory_db():
 
             CREATE INDEX IF NOT EXISTS idx_task_events_task_id
                 ON task_events(task_id, id);
+
+            CREATE TABLE IF NOT EXISTS learning (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                last_chat_id INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO learning
+                SELECT 1, COALESCE(MAX(id), 0) FROM chat_logs;
             """
         )
         conn.commit()
@@ -72,30 +79,39 @@ def init_memory_db():
 
 # --- Fact Management Tools ---
 
-def save_fact(key: str, value: str, category: str = "general") -> str:
-    """Insert or update a key-value fact in long-term memory."""
+def save_fact(key: str, value: str, category: str = "general", said_at: str | None = None) -> str:
+    """Insert or update a key-value fact in long-term memory.
+
+    ``said_at`` is when the user said it (UTC, default now).
+    """
     key = key.lower().strip()
     with closing(get_db_connection()) as conn, conn:
         conn.execute(
             """
             INSERT INTO user_facts (key, value, category, updated_at)
-            VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+            VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
             ON CONFLICT(key) DO UPDATE SET
                 value = excluded.value,
                 category = excluded.category,
-                updated_at = CURRENT_TIMESTAMP
+                updated_at = excluded.updated_at
             """,
-            (key, value, category),
+            (key, value, category, said_at),
         )
         conn.commit()
     return f"Fact stored: '{key}' = '{value}'"
 
 
+def delete_fact(key: str) -> None:
+    with closing(get_db_connection()) as conn, conn:
+        conn.execute("DELETE FROM user_facts WHERE key = ?", (key,))
+
+
 def get_all_facts() -> list[dict]:
-    """Retrieve all stored user facts."""
+    """Retrieve all stored user facts, newest first."""
     with closing(get_db_connection()) as conn, conn:
         cursor = conn.execute(
-            "SELECT key, value, category FROM user_facts ORDER BY updated_at DESC"
+            "SELECT key, value, category, date(updated_at, 'localtime') AS said"
+            " FROM user_facts ORDER BY updated_at DESC, id DESC"
         )
         return [dict(row) for row in cursor.fetchall()]
 
@@ -142,6 +158,24 @@ def get_recent_chat_history(limit: int = 10) -> list[dict]:
             {"role": row["role"], "content": row["content"]}
             for row in reversed(rows)
         ]
+
+
+def messages_to_learn() -> list[dict]:
+    """The user's own messages that were not read for facts yet, oldest first."""
+    with closing(get_db_connection()) as conn, conn:
+        rows = conn.execute(
+            """
+            SELECT id, content AS text, timestamp AS time FROM chat_logs
+            WHERE role = 'user' AND id > (SELECT last_chat_id FROM learning)
+            ORDER BY id
+            """
+        )
+        return [dict(row) for row in rows]
+
+
+def mark_learned(chat_id: int) -> None:
+    with closing(get_db_connection()) as conn, conn:
+        conn.execute("UPDATE learning SET last_chat_id = MAX(last_chat_id, ?)", (chat_id,))
 
 
 # --- Durable Task Memory ---

@@ -65,6 +65,7 @@ from ultron.control.reply_delivery import VOICE_PART_SUBJECT, EarlySpeech, Inten
 from ultron.control.read_requests import read_request_kinds, read_request_reply
 from ultron.control.local_facts import clock_reply, disk_reply, capabilities_reply
 from ultron.control.vault import VaultError, answer_messages, notes_topic, search as search_notes, vault_root
+from ultron.control import user_facts
 from ultron.control.google_updates import GoogleUpdates, route_request as google_request_kind
 from ultron.control.request_planning import explicit_launch_plan, explicit_resource_plan, PlanClarification, validate_application_targets
 from ultron.resources.config import create_service as create_resource_service
@@ -100,12 +101,6 @@ from ultron.control.operations import (
 from ultron.core.memory_db import (
 
     init_memory_db,
-
-    save_fact,
-
-    get_all_facts,
-
-    query_facts,
 
     log_chat,
 
@@ -282,40 +277,6 @@ TOOLS = [
             "parameters": {"type": "object", "properties": {"metric": {"type": "string", "enum": ["all", "uptime"], "description": "Choose uptime when only time since boot is requested; otherwise all."}}, "required": []},
 
         },
-
-    },
-
-    {
-
-        "type": "function",
-
-        "function": {
-
-            "name": "recall_facts",
-
-            "description": "Searches stored personal user facts, preferences, favorite games/movies, and user identity stored in SQLite memory.",
-
-            "parameters": {
-
-                "type": "object",
-
-                "properties": {
-
-                    "search_term": {
-
-                        "type": "string",
-
-                        "description": "Keyword to search user memory (e.g., 'favorite game', 'browser', 'name')."
-
-                    }
-
-                },
-
-                "required": ["search_term"]
-
-            }
-
-        }
 
     },
 
@@ -1113,20 +1074,11 @@ class UltronBrain:
 
     def refresh_system_prompt(self):
 
-        facts = get_all_facts()
-
-        facts_summary = ""
-
-        if facts:
-
-            facts_list = "\n".join([f"- {f['key']}: {f['value']}" for f in facts])
-
-            facts_summary = f"\n\nSTORED USER FACTS & PREFERENCES:\n{facts_list}"
-
-
+        shown, self.older_facts = user_facts.split_facts()
+        facts_summary = user_facts.prompt_section(shown)
 
         self.system_prompt = (
-            f"""You are Ultron, an advanced AI assistant. Keep all spoken responses concise and direct.{facts_summary}
+            f"""You are Ultron, an advanced AI assistant. Keep all spoken responses concise and direct.
 
 CONFIGURED ARCHITECTURE: Python, an Ollama local model, NATS component messaging, SQLite task memory, Faster-Whisper speech recognition and Edge TTS speech output. These are configuration facts, not evidence that every component is healthy. Never describe this as a secret proprietary stack.
 
@@ -1134,9 +1086,9 @@ GROUNDING: For Ultron health or error questions, call get_runtime_status and rep
 
 CRITICAL RULES:
 
-1. MEMORY STORAGE: If the user states a fact, preference, or detail about themselves (e.g., favorite game, name, movie list), you MUST execute `remember_fact`.
+1. MEMORY: What the user told you about themselves is under STORED USER FACTS at the end, if anything is stored. New facts are saved automatically later; never claim that you saved, changed or deleted one yourself.
 
-2. MEMORY RECALL: For personal user facts/preferences, look at STORED USER FACTS above or execute `recall_facts`. Do NOT use `query_knowledge_base` for personal user facts.
+2. PERSONAL QUESTIONS: For questions about the user's own life, people, plans or preferences ('when is my exam?', 'what is my name?'), answer in words from STORED USER FACTS and this conversation. Say 'your exam', never 'my exam': the facts are the user's words, so 'I' and 'my' there mean the user. Do not call any tool for them.
 
 3. ZERO HALLUCINATION: If a tool or memory search returns no matching information, explicitly state that you do not have that stored in memory. NEVER make up or guess user preferences, games, or movies.
 
@@ -1152,7 +1104,7 @@ CRITICAL RULES:
 
 TARGET FIDELITY: Copy resource names and paths from the current request, preserving spaces, punctuation and extensions. Never convert a spoken script name to an invented filename. Never change report.py5 to report.py. For 'run Ultron smoke script', use operate_resource(operation='run_script', target='Ultron smoke script'). For 'open report in Notepad', use operate_resource(operation='open', target='report', editor='Notepad'); opening only Notepad omits the requested document. Unknown extensions or uncertain targets require clarification, not correction. These examples illustrate the rule; they do not authorize actions unless requested in the current turn.
 
-9. LOCAL RESOURCES: Use operate_resource for explicitly requested files, folders, games, or scripts. Preserve the user's literal target name; exact paths or unique exact catalog names are resolved by the service. Use launch for native executables, run_script for scripts, open for documents/folders or a requested editor, and read for UTF-8 text. find_resources searches metadata only. Do not invent paths, executable names, arguments, permissions, security restrictions, or success. Report the actual tool error and ask for a folder/path when a target is missing or ambiguous. Scripts execute as the current user; resource scope is not a script sandbox."""
+9. LOCAL RESOURCES: Use operate_resource for explicitly requested files, folders, games, or scripts. Preserve the user's literal target name; exact paths or unique exact catalog names are resolved by the service. Use launch for native executables, run_script for scripts, open for documents/folders or a requested editor, and read for UTF-8 text. find_resources searches metadata only. Do not invent paths, executable names, arguments, permissions, security restrictions, or success. Report the actual tool error and ask for a folder/path when a target is missing or ambiguous. Scripts execute as the current user; resource scope is not a script sandbox.{facts_summary}"""
         )
 
         # Legacy chat rows mix conversation with task failures and staging text.
@@ -1226,6 +1178,8 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
                 record.add_model_call(kwargs.get("diagnostic_phase") or "chat", time.perf_counter() - started)
 
     def _compose_local_reply(self, prompt: str) -> str | None:
+        if user_facts.is_memory_request(prompt):
+            return None  # "Remember that my email is ..." is not a question about email.
         reads = read_request_kinds(prompt)
         if reads and (len(reads) > 1 or reads[0] in {'greeting', 'capabilities'}):
             return read_request_reply(reads, getattr(self, 'google_updates', None))
@@ -1615,6 +1569,14 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         prompt: str,
         task_id: str,
     ) -> tuple[str, list]:
+        memory = user_facts.memory_reply(prompt)
+        if memory:
+            self.last_plan_error = None
+            self._mark_tier('local_answer', 'memory')
+            if user_facts.is_forget_request(prompt):
+                del self.history[1:]  # The conversation may still mention it.
+            self.refresh_system_prompt()
+            return memory, []
         topic, vault = notes_topic(prompt), vault_root()
         if topic and vault:
             return await self._answer_from_notes(prompt, topic, vault, task_id), []
@@ -1731,6 +1693,23 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
                 return text
         return ""
 
+    async def learn_facts(self):
+        """Pick up facts from what the user said, then read the main prompt again so
+        the next question starts as fast as usual."""
+        async def ask(messages):
+            response = await self.ollama.chat(  # not part of any request's timing
+                diagnostic_phase="learn", model=MODEL_NAME, messages=messages,
+                options={"num_predict": 300, "temperature": 0},
+            )
+            message = response.get("message", {}) if isinstance(response, dict) else response.message
+            return (message.get("content") if isinstance(message, dict) else message.content) or ""
+
+        if await user_facts.learn(ask, self.refresh_system_prompt):
+            await self.ollama.chat(
+                diagnostic_phase="warm", model=MODEL_NAME, messages=self.history,
+                tools=TOOLS, options={"num_predict": 1},
+            )
+
     async def _answer_from_notes(self, prompt, topic, vault, task_id) -> str:
         """Answer from the user's notes. The model gets no tools, and the note text
         stays out of the history, so nothing written in a note can start an action."""
@@ -1770,7 +1749,7 @@ TARGET FIDELITY: Copy resource names and paths from the current request, preserv
         self.history.append(
             {
                 "role": "user",
-                "content": prompt,
+                "content": user_facts.with_older_facts(prompt, getattr(self, "older_facts", [])),
             }
         )
 
@@ -2914,8 +2893,12 @@ async def main():
 
 
 
+    learner = user_facts.WhenQuiet(brain.learn_facts)
+    learner.start()  # Messages from before a restart may be waiting.
+
     async def intent_handler(msg):
         received_at = time.perf_counter()
+        await learner.stop()
         async with brain.task_lock:
             task_id = str(uuid.uuid4())
             print(f"[BRAIN TIMING] [task={task_id}] handler_lock_wait_seconds={time.perf_counter() - received_at:.3f}", flush=True)
@@ -3168,6 +3151,7 @@ async def main():
             finally:
                 brain._early_speech = None
                 brain.operations.finish(task_id)
+                learner.start()
                 record, brain._tier_record = brain._tier_record, None
                 if prompt:  # An empty message is not a request.
                     try:
@@ -3221,6 +3205,14 @@ async def main():
             await nc.publish(msg.reply, json.dumps(
                 {"stoppedTask": stopped, "clearedQueued": cleared}).encode())
 
+    async def receive_intent(msg):
+        # "Remember that my email is ..." must not be answered as a question about email.
+        try:
+            memory = user_facts.is_memory_request(json.loads(msg.data.decode()).get("prompt"))
+        except (ValueError, AttributeError):
+            memory = False
+        await (inbox.pending.put(msg) if memory else inbox.receive(msg))
+
     async def ops_heartbeat(msg):
         brain.operations.record_heartbeat(msg.data)
 
@@ -3231,7 +3223,7 @@ async def main():
 
         "ultron.intent",
 
-        cb=inbox.receive,
+        cb=receive_intent,
 
     )
 
@@ -3265,6 +3257,7 @@ async def main():
 
     finally:
         vitals_worker.cancel()
+        await learner.stop()
         intent_worker.cancel()
         try:
             await intent_worker
