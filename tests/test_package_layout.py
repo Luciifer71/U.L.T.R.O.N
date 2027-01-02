@@ -1,4 +1,5 @@
 """Check real entry points and paths without models, services or devices."""
+import threading
 import os
 from pathlib import Path
 import subprocess
@@ -51,11 +52,14 @@ def test_checkout_data_paths_are_preserved(monkeypatch, tmp_path):
 def test_component_runner_uses_canonical_module(monkeypatch):
     calls = []
     monkeypatch.setattr(start_ultron.runpy, 'run_module', lambda module, **kw: calls.append((module, kw)))
-    monkeypatch.setattr('builtins.input', lambda _: '')
     monkeypatch.setattr(start_ultron.os, 'chdir', lambda _: None)
     monkeypatch.setattr(start_ultron.sys, 'argv', ['test'])
-    assert start_ultron._run_component('voice_listener') == 0
+    assert start_ultron._run_component('voice_listener') == 1  # ended by itself: restart it
     assert calls == [('ultron.agents.voice_listener', {'run_name': '__main__'})]
+    stopped = threading.Event()
+    stopped.set()
+    monkeypatch.setattr(start_ultron, 'note_stop_request', lambda: stopped)
+    assert start_ultron._run_component('voice_listener') == 0  # Ctrl+C: leave it closed
 
 
 def test_running_components_recognizes_package_commands():

@@ -293,6 +293,17 @@ def update_task(
         conn.commit()
 
 
+def fail_unfinished_tasks() -> str | None:
+    """Close tasks left open by a crash; returns the request of a recent one (10 minutes)."""
+    open_tasks = "status NOT IN ('completed', 'failed', 'cancelled')"
+    with closing(get_db_connection()) as conn, conn:
+        row = conn.execute(f"SELECT prompt FROM tasks WHERE {open_tasks} AND updated_at > datetime('now', '-10 minutes')"
+                           " ORDER BY updated_at DESC, rowid DESC LIMIT 1").fetchone()
+        conn.execute("UPDATE tasks SET status = 'failed', error_text = 'Interrupted by a restart.',"
+                     f" updated_at = CURRENT_TIMESTAMP, completed_at = CURRENT_TIMESTAMP WHERE {open_tasks}")
+        return row["prompt"] if row else None
+
+
 def get_task(task_id: str) -> dict | None:
     """Retrieve one durable task by ID."""
     with closing(get_db_connection()) as conn, conn:

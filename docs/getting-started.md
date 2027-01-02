@@ -40,6 +40,7 @@ for CUDA validation, microphone selection and fallback behavior.
 ### Optional integrations
 
 - **Google:** follow [account setup, privacy and coverage](google-updates.md).
+- **Crash recovery:** on by default; see [crash recovery](crash-recovery.md).
 - **Events and reminders:** by voice, in Google Calendar; see [calendar](calendar.md).
 - **Earthquakes:** no setup; see [what you can ask](earthquakes.md).
 - **Obsidian notes:** set one folder; see [notes](notes.md).
@@ -119,8 +120,11 @@ or `docker compose up -d`), ensure Ollama is running,
 then run each in a separate terminal using `.\.venv\Scripts\python.exe`:
 `run_ultron.py action_daemon`, `run_ultron.py brain_agent`, `run_ultron.py voice_listener`.
 
+**If a part crashes or freezes**, the start window restarts it; see
+[crash recovery](crash-recovery.md).
+
 **Stop before restarting:** press Ctrl+C in each component terminal and wait for
-shutdown. Stop the UI separately. NATS (native or Docker) and Ollama remain running.
+shutdown. The start window then closes by itself. Stop the UI separately. NATS (native or Docker) and Ollama remain running.
 `scripts/windows/stop-ultron-speech.cmd` stops spoken playback, not the whole assistant.
 
 ## Checks & diagnostics

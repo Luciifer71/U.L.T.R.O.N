@@ -99,7 +99,7 @@ from ultron.control.signals import ModelActivity, SignalPublisher, step_signal, 
 from ultron.control.request_tiers import TierRecord, format_line as format_tier_line
 from ultron.control.operations import (
     STATUS_SUBJECT, STOP_SUBJECT, HEARTBEAT_SUBJECT,
-    OperationsState, recent_task_rows,
+    OperationsState, heartbeat_loop, recent_task_rows,
 )
 from ultron.core.memory_db import (
 
@@ -115,6 +115,8 @@ from ultron.core.memory_db import (
     get_latest_task,
 
     get_recent_tasks,
+
+    fail_unfinished_tasks,
 
 )
 
@@ -2860,9 +2862,12 @@ async def main():
 
 
 
+    heartbeat = asyncio.create_task(heartbeat_loop(nc, "brain"))  # noqa: F841 - the start window watches this
+
     try:
 
         init_memory_db()
+        unfinished = fail_unfinished_tasks()
 
     except Exception as e:
 
@@ -3261,6 +3266,13 @@ async def main():
     )
 
 
+
+    if unfinished:
+        text = (f'I was restarted before I finished this request: "{unfinished[:200]}". '
+                'I did not repeat it. Check what was done before you ask again.')
+        await nc.publish("ultron.voice", json.dumps({
+            "text": text, "speech": text, "speechTtl": 60,
+            "execution": {"success": False, "error": "interrupted"}}).encode())
 
     try:
 

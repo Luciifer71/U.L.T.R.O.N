@@ -207,6 +207,9 @@ class ActionDaemon:
         # default gives up after about two minutes).
         await self.nc.connect(self.nats_url, max_reconnect_attempts=-1, reconnect_time_wait=2)
 
+        if self.pointer.mouse is not None:
+            self.pointer.mouse.up()  # A crash during a drag would leave the button pressed.
+
         # Capture running asyncio loop and bind Ultron Voice Engine
         loop = asyncio.get_running_loop()
         self.voice = UltronVoiceEngine(self.nc, loop=loop)

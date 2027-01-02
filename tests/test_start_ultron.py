@@ -149,6 +149,7 @@ def test_main_opens_components_early_and_the_listener_after_warmup(monkeypatch, 
             raise launcher.StartupError('test warmup failed')
     monkeypatch.setattr(launcher, 'warm_ollama', warm)
     monkeypatch.setattr(launcher, 'start_console', lambda command: events.append(command[-1]))
+    monkeypatch.setattr(launcher, 'watch_until_closed', lambda launched, *args: 0 if set(launched) == set(launcher.COMPONENTS) else 1)
     assert launcher.main() == (1 if warmup_fails else 0)
     early = [c for c in launcher.COMPONENTS if c not in launcher.AFTER_WARMUP]
     # Daemon, brain and vision open while the model warms; the microphone only
