@@ -242,11 +242,11 @@ def venv_python(tmp_path_factory):
     return folder / 'Scripts' / 'python.exe'
 
 
-def real(venv_python, tmp_path, body):
+def real(venv_python, tmp_path, body, *console):
     (tmp_path / 'fake_part.py').write_text('print("ready", flush=True)\n' + body)
     script = tmp_path / 'child.py'
     script.write_text(CHILD.format(source=str(Path(launcher.__file__).parents[2]), root=str(tmp_path)))
-    child = subprocess.Popen([str(venv_python), str(script)], creationflags=subprocess.CREATE_NEW_CONSOLE)
+    child = subprocess.Popen([*console, str(venv_python), str(script)], creationflags=subprocess.CREATE_NEW_CONSOLE)
     log = tmp_path / 'runtime' / 'logs' / 'fake_part.log'
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
@@ -280,24 +280,42 @@ except KeyboardInterrupt:
 '''
 
 
-@windows
-@pytest.mark.parametrize('event', ['ctrl+c', 'close'])
-def test_real_endings_by_the_user(venv_python, tmp_path, event):
-    """A helper joins the part's console and presses Ctrl+C there, or closes its window."""
-    child = real(venv_python, tmp_path, LOOP)
-    press = ('kernel.SetConsoleCtrlHandler(None, 1); assert kernel.GenerateConsoleCtrlEvent(0, 0)' if event == 'ctrl+c' else
-             'assert ctypes.windll.user32.PostMessageW(ctypes.c_void_p(kernel.GetConsoleWindow()), 0x10, 0, 0)')
+def in_console_of(pid, action):
+    """Run ``action`` from a helper that has joined the console of another process."""
     helper = f'''
 import ctypes, time
-kernel = ctypes.windll.kernel32
-kernel.GetConsoleWindow.restype = ctypes.c_void_p
+from ctypes import wintypes
+kernel, user = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("user32", use_last_error=True)
+kernel.GetConsoleWindow.restype = wintypes.HWND
+user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 kernel.FreeConsole()
-assert kernel.AttachConsole({child.pid})
-{press}
+if not kernel.AttachConsole({pid}): raise ctypes.WinError(ctypes.get_last_error())
+window = kernel.GetConsoleWindow()
+{action}
 time.sleep(1)
 '''
-    subprocess.run([sys.executable, '-c', helper], timeout=20)
-    assert is_stop(child.wait(20)), hex(child.returncode & 0xFFFFFFFF)
+    return subprocess.run([sys.executable, '-c', helper], capture_output=True, text=True, timeout=20)
+
+
+@windows
+def test_real_ctrl_c_is_a_stop(venv_python, tmp_path):
+    child = real(venv_python, tmp_path, LOOP)
+    seen = in_console_of(child.pid, 'kernel.SetConsoleCtrlHandler(None, 1); assert kernel.GenerateConsoleCtrlEvent(0, 0)')
+    assert is_stop(child.wait(20)), (hex(child.returncode & 0xFFFFFFFF), seen)
+
+
+@windows
+def test_real_window_close_is_a_stop(venv_python, tmp_path):
+    psutil = pytest.importorskip('psutil')
+    console = real(venv_python, tmp_path, LOOP, 'conhost.exe')  # the classic console window
+    part, = psutil.Process(console.pid).children()
+    adopted = g.Adopted(part)
+    seen = in_console_of(part.pid, 'assert user.PostMessageW(window, 0x10, 0, 0), (window, ctypes.get_last_error())')
+    for _ in range(200):
+        if adopted.ended:
+            break
+        time.sleep(0.1)
+    assert adopted.ended and adopted.code is not None and is_stop(adopted.code), (adopted.code, seen)
 
 
 @windows
