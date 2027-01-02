@@ -238,7 +238,7 @@ sys.exit(launcher.run_component('fake_part'))
 def venv_python(tmp_path_factory):
     """Like the real installation: a virtual environment runs Python as two processes."""
     folder = tmp_path_factory.mktemp('env')
-    subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(folder)], check=True)
+    subprocess.run([sys.executable, '-m', 'venv', '--without-pip', '--system-site-packages', str(folder)], check=True)
     return folder / 'Scripts' / 'python.exe'
 
 
@@ -249,10 +249,11 @@ def real(venv_python, tmp_path, body):
     child = subprocess.Popen([str(venv_python), str(script)], creationflags=subprocess.CREATE_NEW_CONSOLE)
     log = tmp_path / 'runtime' / 'logs' / 'fake_part.log'
     deadline = time.monotonic() + 20
-    while not (log.exists() and 'ready' in log.read_text()):
-        assert time.monotonic() < deadline and child.poll() is None or 'ready' in log.read_text()
+    while time.monotonic() < deadline:
+        if log.exists() and 'ready' in log.read_text():
+            return child
         time.sleep(0.1)
-    return child
+    pytest.fail(f'The part did not start; exit code {child.poll()}')
 
 
 def is_stop(code):
