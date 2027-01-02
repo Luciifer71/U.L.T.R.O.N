@@ -16,6 +16,7 @@ _WORDS = {word: number for number, word in enumerate(
 _WORDS.update({'a': 1, 'an': 1, 'fifteen': 15, 'twenty': 20, 'thirty': 30, 'forty-five': 45, 'forty five': 45})
 EVENT_MINUTES, REMINDER_MINUTES = 60, 15
 MAX_TITLE = 200
+MIN_TIMER = 10  # seconds; setting the timer itself takes a moment
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,12 @@ class Entry:
 class Question:
     text: str
     so_far: str = ''  # the request, to be completed by the user's answer
+
+
+@dataclass(frozen=True)
+class Timer:
+    title: str
+    seconds: int
 
 
 @dataclass(frozen=True)
@@ -66,10 +73,10 @@ _LIST = re.compile(_ADDRESS + r"(?:what(?:'s| is| do i have)(?: (?:on|in))?|show
                    r'(?: my| the)?(?: google)? ?(?P<what>schedule|calendar|agenda|)(?: (?:for|on))?(?: (?P<when>.+))?', re.I)
 _REMINDERS = re.compile(_ADDRESS + r'(?:what are|what\'s|show(?: me)?|list|read(?: me)?|do i have)(?: my| any| all my)? reminders?', re.I)
 _CANCEL_LAST = re.compile(_ADDRESS + r'(?:cancel|undo|delete|remove) (?:that|it|this)(?: ' + _NOUN + r')?', re.I)
-_CANCEL_ALL = re.compile(_ADDRESS + r'(?:cancel|delete|remove|clear) (?:all|every|both|everything)\b.*\b(?:events?|appointments?|meetings?|reminders?|calendar)', re.I)
+_CANCEL_ALL = re.compile(_ADDRESS + r'(?:cancel|delete|remove|clear) (?:all|every|both|everything)\b.*\b(?:events?|appointments?|meetings?|reminders?|timers|calendar)', re.I)
 _CANCEL_NUMBER = re.compile(_ADDRESS + r'(?:cancel|delete|remove) (?:number |event |reminder )?(?P<number>' + _NUM + ')', re.I)
 _CANCEL = re.compile(_ADDRESS + r'(?:cancel|delete|remove) (?:my |the )?(?:(?P<title>.+?)(?: ' + _NOUN + r')?(?: from ' + _CALENDAR
-                     + r')|(?P<named>.*?\b' + _NOUN + r'))', re.I)
+                     + r')|(?P<named>.*?\b(?:timer|' + _NOUN + r')))', re.I)
 
 _HOUR = r'(?:\d{1,2}|' + '|'.join(word for word in _WORDS if _WORDS[word] in range(1, 13) and word not in ('a', 'an')) + ')'
 _CLOCK = (r"(?:noon|midday|midnight|(?:(?P<rel{n}>half past|quarter past|quarter to) )?(?P<h{n}>" + _HOUR + r")(?:[:. ](?P<m{n}>(?<=[:.])[0-5]\d|(?<= )(?:thirty|fifteen|forty[ -]five|ten|twenty|[0-5]\d(?= ?[ap]\.?m|$))\b))?"
@@ -95,6 +102,35 @@ _LEFTOVER = re.compile(rf"\b(?:(?:{_DAY})s?|tomorrow|today|tonight|(?:next|this|
                        rf"|\d{{1,2}}(?:st|nd|rd|th)|\d{{1,4}} ?[ap]\.?m\b|\d+[/:.-]\d+|(?:until|till|starting|before|after) \d+"
                        rf"|(?:in|for) {_NUM} (?:second|minute|hour|day|week|month|year)s?|(?:every|each) (?:hour|minute|second|\w+ (?:hour|minute|day|week|month)s?)|hourly|monthly|yearly|weekly|(?:minute|hour|day|week)s? (?:before|after|earlier|later)|IST|GMT|UTC|EST|PST|CET|BST|fortnight\w*|in the (?:morning|afternoon|evening))\b", re.I)
 _LISTED = {'today', 'tomorrow', 'this week', 'next week', ''}
+
+
+_LENGTH = (rf"(?:half an hour|{_NUM}[ -](?:hour|minute|min|second|sec)s?(?: and a half)?"
+           rf"(?:,? (?:and )?{_NUM} (?:minute|min|second|sec)s?)?)")
+_TIMER = re.compile(_ADDRESS + rf"(?:(?:set|start|create|make|add|begin)(?: up)?(?: me)? )?(?:(?:a |an |the )?(?:new )?"
+                    rf"(?:(?P<first>{_LENGTH}) )?(?:(?P<before>\w+) )?timer(?: for)?(?: (?P<second>{_LENGTH}))?"
+                    r"(?:(?: for| called| named| to)? (?:the |my )?(?P<after>.+))?)", re.I)
+
+_ANY_TIMER = re.compile(_ADDRESS + r'(?:set|start|put) (?:a |an |the |two )?(?:[\w-]+ ){0,3}?timers?(?: on)?(?: (?:for|at|to|in) .+)?', re.I)
+_STOP_TIMER = re.compile(_ADDRESS + r'(?:stop|end|turn off) (?:my |the )?(?P<title>(?:[\w-]+ ){0,3}?timer)', re.I)
+
+
+def _seconds(text):
+    if text.lower() == 'half an hour':
+        return 1800
+    parts = re.findall(rf"({_NUM})[ -](hour|minute|min|second|sec)s?( and a half)?", text, re.I)
+    units = {'h': 3600, 'm': 60, 's': 1}
+    return int(sum(_number(count) * units[unit[0].lower()] + (units[unit[0].lower()] / 2 if half else 0) for count, unit, half in parts))
+
+
+def _timer(match, whole):
+    length = match['first'] or match['second']
+    if not length:
+        return Question('For how long?', whole)
+    seconds = _seconds(length)
+    if seconds < MIN_TIMER:
+        return Question(f'The shortest timer is {MIN_TIMER} seconds.')
+    name = match['before'] or match['after'] or re.sub(r's$', '', length.lower().replace('-', ' '))
+    return Timer(f'{name} timer', seconds)
 
 
 def _number(word):
@@ -332,9 +368,17 @@ def understand(prompt, now, so_far=''):
     if not isinstance(prompt, str) or len(prompt) > 500:
         return None
     text = ' '.join(prompt.replace('\u2019', "'").split())
-    plain = text.rstrip(' .!?')
-    if so_far and _only_time(plain):
+    plain = re.sub(r',? please$', '', text.rstrip(' .!?'), flags=re.I)
+    if so_far and (_only_time(plain) or re.fullmatch(rf'(?:for )?{_LENGTH}', plain, re.I)):
         return understand(f'{so_far.rstrip(" .!?")} {plain}', now)
+    match = _TIMER.fullmatch(plain)
+    if match and (match['first'] or match['second'] or re.search(r'\b(?:set|start) (?:a |the )?(?:new )?(?:\w+ )?timer$', plain, re.I)):
+        return _timer(match, plain)
+    if _ANY_TIMER.fullmatch(plain):
+        return Question("I didn't understand how long. Please say it again, for example: set a timer for 25 minutes.")
+    match = _STOP_TIMER.fullmatch(plain)
+    if match:
+        return Cancel(match['title'])
     match = _REMINDERS.fullmatch(plain)
     if match:
         return Listing(now.date(), now.date() + timedelta(days=365), 'reminders')

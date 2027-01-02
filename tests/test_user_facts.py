@@ -70,7 +70,7 @@ def test_a_new_value_replaces_the_old_one():
 
 
 def test_reminders_and_secrets_are_declined():
-    assert 'reminders' in user_facts.memory_reply('Remember to buy milk')
+    assert user_facts.memory_reply('Remember to buy milk') is None  # a reminder; see schedule.py
     assert 'password' in user_facts.memory_reply('Remember that my wifi password is hunter2')
     assert facts() == {}
 

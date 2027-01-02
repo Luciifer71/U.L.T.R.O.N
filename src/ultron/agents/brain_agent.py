@@ -68,7 +68,7 @@ from ultron.control.read_requests import read_request_kinds, read_request_reply
 from ultron.control.local_facts import clock_reply, disk_reply, capabilities_reply
 from ultron.control.vault import VaultError, answer_messages, notes_topic, search as search_notes, vault_root
 from ultron.control import user_facts
-from ultron.control.google_calendar import ScheduleDesk
+from ultron.control.windows_reminders import ReminderDesk
 from ultron.control.google_updates import GoogleUpdates, route_request as google_request_kind
 from ultron.control.request_planning import explicit_launch_plan, explicit_resource_plan, PlanClarification, validate_application_targets
 from ultron.resources.config import create_service as create_resource_service
@@ -3208,7 +3208,7 @@ async def main():
             await nc.publish(msg.reply, json.dumps(
                 {"stoppedTask": stopped, "clearedQueued": cleared}).encode())
 
-    desk = ScheduleDesk()
+    desk = ReminderDesk()
     desk_jobs = set()  # asyncio only keeps weak references
 
     async def answer_schedule(request, now, request_id):

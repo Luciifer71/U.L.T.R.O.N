@@ -24,7 +24,6 @@ SPOKEN_FACTS = 10
 _ADDRESS = r'(?:(?:hey|hello|okay|ok|please|ultron|can you|could you)[\s,.!]+)*'
 _REMEMBER = re.compile(_ADDRESS + r"remember[\s,:]+(?:that[\s,:]+)?(?P<text>(?:(?<=that )\S|my\b|i\b|i'|we\b|our\b).*)", re.I | re.S)
 _STATED = re.compile(_ADDRESS + r'(?P<text>my (?:full |first |last )?(?:name|favou?rite [\w\s]{2,40}?) is (?!what\b|not\b)[^\s,]+(?: [^\s,]+){0,5})', re.I)
-_REMIND = re.compile(_ADDRESS + r'remember to \S.*', re.I | re.S)
 _PAIR = re.compile(r"(?:my|our) (?P<key>[\w'-]+(?: (?!my\b|our\b)[\w'-]+){0,3}) (?:is|are) (?P<value>.+)", re.I | re.S)
 _LIST = re.compile(_ADDRESS + r'what (?:do|did) you (?:remember|know|learn) about (?:(?P<me>me)|my (?P<topic>.+))', re.I)
 _FORGET = re.compile(_ADDRESS + r'forget (?:about |that |what i (?:said|told you) about )?'
@@ -98,8 +97,6 @@ def memory_reply(prompt):
     if not is_memory_request(prompt):
         return None
     text = _tidy(prompt)
-    if _REMIND.fullmatch(text):
-        return "I can't set reminders yet, so I did not save that."
     fact = _stated_fact(prompt)
     if fact:
         key, value = fact
@@ -142,7 +139,7 @@ def is_memory_request(prompt):
         return False
     text = _tidy(prompt)
     plain = text.rstrip(' .!?')
-    return bool(_REMIND.fullmatch(text) or _stated_fact(prompt) or _LIST.fullmatch(plain) or _FORGET.fullmatch(plain))
+    return bool(_stated_fact(prompt) or _LIST.fullmatch(plain) or _FORGET.fullmatch(plain))
 
 
 def split_facts():

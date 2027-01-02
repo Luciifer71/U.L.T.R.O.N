@@ -71,6 +71,14 @@ def init_memory_db():
             );
             INSERT OR IGNORE INTO learning
                 SELECT 1, COALESCE(MAX(id), 0) FROM chat_logs;
+
+            CREATE TABLE IF NOT EXISTS reminders (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                start TEXT NOT NULL,
+                lead INTEGER NOT NULL,
+                repeat TEXT NOT NULL
+            );
             """
         )
         conn.commit()
@@ -129,6 +137,30 @@ def query_facts(search_term: str) -> list[dict]:
             (term, term, term),
         )
         return [dict(row) for row in cursor.fetchall()]
+
+
+# --- Reminders with a pop-up on this PC ---
+
+def save_reminder(row: dict) -> None:
+    with closing(get_db_connection()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO reminders (id, title, start, lead, repeat)"
+                     " VALUES (:id, :title, :start, :lead, :repeat)", row)
+
+
+def get_reminder(reminder_id: str) -> dict | None:
+    with closing(get_db_connection()) as conn, conn:
+        row = conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_reminders() -> list[dict]:
+    with closing(get_db_connection()) as conn, conn:
+        return [dict(row) for row in conn.execute("SELECT * FROM reminders ORDER BY start")]
+
+
+def delete_reminder(reminder_id: str) -> None:
+    with closing(get_db_connection()) as conn, conn:
+        conn.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
 
 
 # --- Chat History Persistence ---
