@@ -10,10 +10,12 @@ Fast path (everything that can overlap does):
 3. The model is warmed while those start; the voice listener opens after the
    warmup so the model claims GPU memory first.
 4. A timing report shows where the time went.
+5. This window stays open and restarts parts that crash or freeze (see guard.py).
 """
 from __future__ import annotations
 
 import argparse
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
@@ -26,6 +28,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from urllib.parse import urlparse
@@ -124,8 +127,19 @@ def find_executable(name, candidates=()):
     raise StartupError(f'{name} was not found. Install it or add its location to PATH.')
 
 
-def start_console(command):
-    return subprocess.Popen(command, cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE)
+def start_console(command, **options):
+    return subprocess.Popen(command, cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE, **options)
+
+
+def component_command(python, component):
+    return [str(python), str(ROOT / "run_ultron.py"), "start", '--component', component]
+
+
+def restart_component(python, component):
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = 7  # SW_SHOWMINNOACTIVE: does not interrupt what you are typing
+    return start_console(component_command(python, component), startupinfo=startup)
 
 
 def ensure_nats(url):
@@ -197,8 +211,13 @@ def ensure_ollama(host, model):
 
 
 def running_components(root, processes):
+    return set(component_processes(root, processes))
+
+
+def component_processes(root, processes):
+    """Component name -> its processes. Programs that a component opened are not included."""
     import psutil
-    running = set()
+    running = {}
     for process in processes:
         try:
             info = process.info
@@ -210,13 +229,13 @@ def running_components(root, processes):
                 if '--component' in command:
                     index = command.index('--component') + 1
                     if index < len(command) and command[index] == component:
-                        running.add(component)
+                        running.setdefault(component, []).append(process)
+                        continue
                 if ('ultron.agents.' + component in command
                         or any(Path(argument).name == 'run_ultron.py' and index + 1 < len(command)
-                               and command[index + 1] == component for index, argument in enumerate(command))):
-                    running.add(component)
-                if any(Path(argument).name == component + '.py' for argument in command[1:]):
-                    running.add(component)
+                               and command[index + 1] == component for index, argument in enumerate(command))
+                        or any(Path(argument).name == component + '.py' for argument in command[1:])):
+                    running.setdefault(component, []).append(process)
         except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
             continue
     return running
@@ -259,8 +278,7 @@ def launch_all(selected, python, psutil, timings=None, launch=None):
     nats_url = os.getenv('NATS_URL', 'nats://127.0.0.1:4222')
     host = os.getenv('OLLAMA_HOST', 'http://127.0.0.1:11434')
     model = os.getenv('LLM_MODEL', 'qwen3:8b')
-    launch = launch or (lambda component: start_console(
-        [str(python), str(ROOT / "run_ultron.py"), "start", '--component', component]))
+    launch = launch or (lambda component: start_console(component_command(python, component)))
 
     def open_components(names, existing):
         for component in names:
@@ -351,13 +369,13 @@ def memory_warning(model_bytes, psutil, top=5):
 
 
 @contextmanager
-def startup_lock():
+def startup_lock(purpose=''):
     # Serializes launch attempts for this checkout; never locks other projects.
     import msvcrt
     location = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'ULTRON' / 'startup'
     location.mkdir(parents=True, exist_ok=True)
     identity = hashlib.sha256(str(ROOT).casefold().encode()).hexdigest()[:20]
-    with (location / (identity + '.lock')).open('a+b') as handle:
+    with (location / (identity + purpose + '.lock')).open('a+b') as handle:
         handle.seek(0, os.SEEK_END)
         if handle.tell() == 0:
             handle.write(b'0'); handle.flush()
@@ -373,14 +391,84 @@ def startup_lock():
             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def watch_components(launched, python, psutil):
+    """Keep the parts running until they are all closed."""
+    from ultron.cli import guard  # needs packages that main() checks for first
+
+    def find():
+        return component_processes(ROOT, psutil.process_iter(['cmdline', 'cwd']))
+
+    def adopt(names):
+        # A virtual environment runs each part as two processes; the older one ends last.
+        return {name: guard.Adopted(min(found, key=lambda process: process.create_time()))
+                for name, found in find().items() if name in names}
+
+    def kill(name, process):
+        for found in find().get(name, []):
+            try:
+                found.kill()
+            except psutil.Error:
+                pass  # It ended by itself.
+        if isinstance(process, subprocess.Popen):
+            process.kill()
+
+    nats_url = os.getenv('NATS_URL', 'nats://127.0.0.1:4222')
+    host = os.getenv('OLLAMA_HOST', 'http://127.0.0.1:11434')
+    model = os.getenv('LLM_MODEL', 'qwen3:8b')
+    services = []
+    if urlparse(nats_url).hostname in LOCAL_HOSTS:
+        services.append(('message bus', lambda: nats_ready(nats_url), lambda: ensure_nats(nats_url), 5, 2))
+    if urlparse(host).hostname in LOCAL_HOSTS:
+        services.append(('model server', lambda: ollama_models(host) is not None, lambda: ensure_ollama(host, model), 15, 3))
+    parts = {**adopt(set(COMPONENTS) - set(launched)), **launched}
+    watcher = guard.Guard(parts, lambda name: restart_component(python, name), kill, adopt)
+    asyncio.run(guard.watch(watcher, nats_url, services))
+
+
+def minimise_window():
+    import ctypes
+    window = ctypes.windll.kernel32.GetConsoleWindow()
+    if window:
+        ctypes.windll.user32.ShowWindow(window, 6)  # SW_MINIMIZE
+
+
 def run_component(component):
     from ultron.control.session_logs import capture_console
-    with capture_console(ROOT, component):
+    with capture_console(ROOT, component), crash_log(component):
         return _run_component(component)
 
 
+@contextmanager
+def crash_log(component):
+    """Record crashes inside native libraries, which print nothing otherwise."""
+    import faulthandler
+    path = ROOT / 'runtime' / 'logs' / f'{component}-crash.log'
+    with path.open('w' if path.exists() and path.stat().st_size > 500_000 else 'a') as file:
+        faulthandler.enable(file)
+        try:
+            yield
+        finally:
+            faulthandler.disable()
+
+
+def note_stop_request():
+    """An event that is set when you press Ctrl+C or close this window."""
+    import ctypes
+    asked = threading.Event()
+    if sys.platform != 'win32':
+        return asked
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
+    def handler(kind):
+        asked.set()
+        return 0  # Python still handles it as usual.
+    asked.handler = handler  # Windows keeps only the address.
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, 1)
+    return asked
+
+
 def _run_component(component):
-    # Keep the console open after an error, so diagnostic output is readable.
+    stop_asked = note_stop_request()
     os.chdir(ROOT)
     sys.argv = [component]
     code = 0
@@ -393,11 +481,23 @@ def _run_component(component):
     except Exception:
         traceback.print_exc()
         code = 1
+    # The guard restarts a part that ended by itself, even without an error.
+    return 0 if stop_asked.is_set() else code or 1
+
+
+def watch_until_closed(launched, python, psutil):
+    from ultron.control.session_logs import capture_console
     try:
-        input('\nComponent has stopped. Press Enter to close this window.')
-    except (EOFError, KeyboardInterrupt):
-        pass
-    return code
+        with startup_lock('-guard'), capture_console(ROOT, 'guard'):
+            print('This window restarts parts that crash. Keep it open; closing it turns that off.', flush=True)
+            minimise_window()
+            watch_components(launched, python, psutil)
+            print('Every part is closed.')
+    except StartupError:
+        print('Another start window is already watching these parts.')
+    except KeyboardInterrupt:
+        print('Crash recovery is off. The parts keep running.')
+    return 0
 
 
 def main():
@@ -432,11 +532,14 @@ def main():
         for component in selected:
             if not (ROOT / 'src' / 'ultron' / 'agents' / (component + '.py')).is_file():
                 raise StartupError(f'Missing source file: {component}.py')
+        launched = {}
+        def launch(component):
+            launched[component] = start_console(component_command(python, component))
         with startup_lock():
-            launch_all(selected, python, psutil)
+            launch_all(selected, python, psutil, launch=launch)
         print('Wait for the voice listener to finish calibration and show STANDBY MODE.')
         print('Stop each component with Ctrl+C in its window. Docker and Ollama remain running.')
-        return 0
+        return watch_until_closed(launched, python, psutil)
     except (StartupError, OSError, subprocess.TimeoutExpired) as exc:
         print(f'Startup stopped: {exc}', flush=True)
         return 1

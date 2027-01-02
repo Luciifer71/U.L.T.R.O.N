@@ -51,6 +51,7 @@ not endless inference, unlimited retries or an assistant that cannot be stopped.
 
 ## Adopt OpenJarvis ideas (see `openjarvis-review.md`; independent implementations)
 - [x] Phase E: automatic long-term memory.
+- [x] Crash recovery: crashed or frozen parts restart ([docs](crash-recovery.md)).
 - [x] Events and reminders in Google Calendar by voice ([docs](calendar.md)).
 - [x] Reminders and timers as pop-ups on Windows through Task Scheduler.
       - [x] Automatic memory of facts about the user (`memory.md`).
