@@ -34,7 +34,7 @@ import traceback
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, Request, build_opener
 
-from ultron.cli import guard, native_nats
+from ultron.cli import native_nats
 from ultron.paths import project_root
 
 ROOT = project_root()
@@ -393,6 +393,8 @@ def startup_lock(purpose=''):
 
 def watch_components(launched, python, psutil):
     """Keep the parts running until they are all closed."""
+    from ultron.cli import guard  # needs packages that main() checks for first
+
     def find():
         return component_processes(ROOT, psutil.process_iter(['cmdline', 'cwd']))
 

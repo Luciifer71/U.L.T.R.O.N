@@ -62,6 +62,12 @@ def test_component_runner_uses_canonical_module(monkeypatch):
     assert start_ultron._run_component('voice_listener') == 0  # Ctrl+C: leave it closed
 
 
+def test_launcher_loads_before_its_packages_are_checked():
+    code = ("import sys; sys.modules['psutil'] = sys.modules['nats'] = None; sys.path.insert(0, sys.argv[1]);"
+            "import ultron.cli.start_ultron")
+    assert subprocess.run([sys.executable, '-c', code, str(ROOT / 'src')]).returncode == 0
+
+
 def test_running_components_recognizes_package_commands():
     from types import SimpleNamespace
     processes = [SimpleNamespace(info={'cwd': str(ROOT), 'cmdline': command}) for command in [
